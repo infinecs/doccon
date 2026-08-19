@@ -1,0 +1,28 @@
+@import 'tailwindcss';
+@plugin '@tailwindcss/forms';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.blade.php';
+@source '../**/*.js';
+
+@theme {
+    --font-sans: 'Figtree', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+
+    --color-primary-50: #eef3fb;
+    --color-primary-100: #d6e2f5;
+    --color-primary-200: #adc5eb;
+    --color-primary-300: #7ea3de;
+    --color-primary-400: #4c7bcb;
+    --color-primary-500: #2c58ac;
+    --color-primary-600: #1e3f87;
+    --color-primary-700: #17316a;
+    --color-primary-800: #112450;
+    --color-primary-900: #0b1837;
+    --color-primary-950: #060f24;
+}
+
+[x-cloak] {
+    display: none !important;
+}
