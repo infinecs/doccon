@@ -40,8 +40,7 @@ class TeamManagementTest extends TestCase
         Livewire::actingAs($creator)
             ->test(TeamsIndex::class)
             ->call('manage', $team->id)
-            ->set('newMemberId', (string) $person->id)
-            ->call('addMember')
+            ->call('addMember', $person->id)
             ->assertHasNoErrors();
 
         $this->assertTrue($team->members()->where('user_id', $person->id)->exists());
@@ -78,5 +77,85 @@ class TeamManagementTest extends TestCase
             ->test(TeamsIndex::class)
             ->call('manage', $team->id)
             ->assertSet('managingTeamId', $team->id);
+    }
+
+    public function test_deleting_the_owner_does_not_delete_the_team(): void
+    {
+        $creator = User::factory()->create();
+        $team = Team::factory()->for($creator, 'creator')->create();
+        $team->members()->attach($creator);
+
+        $creator->delete();
+
+        $team->refresh();
+        $this->assertNotNull($team);
+        $this->assertNull($team->created_by);
+    }
+
+    public function test_the_owner_can_rename_the_team_and_duplicate_names_are_rejected(): void
+    {
+        $owner = User::factory()->create();
+        $team = Team::factory()->for($owner, 'creator')->create(['name' => 'Original']);
+        Team::factory()->create(['name' => 'Taken']);
+
+        Livewire::actingAs($owner)
+            ->test(TeamsIndex::class)
+            ->call('openEditTeam', $team->id)
+            ->set('editTeamName', 'Taken')
+            ->call('updateTeam')
+            ->assertHasErrors('editTeamName');
+
+        $this->assertSame('Original', $team->fresh()->name);
+
+        Livewire::actingAs($owner)
+            ->test(TeamsIndex::class)
+            ->call('openEditTeam', $team->id)
+            ->set('editTeamName', 'Renamed')
+            ->set('editTeamDescription', 'A new description')
+            ->call('updateTeam')
+            ->assertHasNoErrors();
+
+        $team->refresh();
+        $this->assertSame('Renamed', $team->name);
+        $this->assertSame('A new description', $team->description);
+    }
+
+    public function test_ownership_can_be_transferred_to_another_member(): void
+    {
+        $owner = User::factory()->create();
+        $newOwner = User::factory()->create();
+
+        $team = Team::factory()->for($owner, 'creator')->create();
+        $team->members()->attach([$owner->id, $newOwner->id]);
+
+        Livewire::actingAs($owner)
+            ->test(TeamsIndex::class)
+            ->call('manage', $team->id)
+            ->call('transferOwnership', $newOwner->id)
+            ->assertHasNoErrors();
+
+        $this->assertSame($newOwner->id, $team->fresh()->created_by);
+    }
+
+    public function test_a_member_can_leave_a_team_but_the_owner_must_transfer_first(): void
+    {
+        $owner = User::factory()->create();
+        $member = User::factory()->create();
+
+        $team = Team::factory()->for($owner, 'creator')->create();
+        $team->members()->attach([$owner->id, $member->id]);
+
+        Livewire::actingAs($member)
+            ->test(TeamsIndex::class)
+            ->call('leaveTeam', $team->id);
+
+        $this->assertFalse($team->members()->where('user_id', $member->id)->exists());
+
+        Livewire::actingAs($owner)
+            ->test(TeamsIndex::class)
+            ->call('leaveTeam', $team->id)
+            ->assertHasErrors('leave');
+
+        $this->assertTrue($team->members()->where('user_id', $owner->id)->exists());
     }
 }
