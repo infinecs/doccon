@@ -30,6 +30,11 @@ class UserFactory extends Factory
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
             'remember_token' => Str::random(10),
+            'role' => User::ROLE_USER,
+            'notify_email_pending_approval' => true,
+            'notify_email_document_reviewed' => true,
+            'notify_email_folder_access_granted' => true,
+            'notify_email_document_commented' => true,
         ];
     }
 
