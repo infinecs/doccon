@@ -17,16 +17,29 @@
         @vite(['resources/css/app.css', 'resources/js/app.js'])
     </head>
     <body class="font-sans antialiased">
-        <div x-data="{ sidebarOpen: false }" class="flex min-h-screen bg-gray-100">
+        <div
+            x-data="{
+                sidebarOpen: false,
+                sidebarCollapsed: localStorage.getItem('sidebar-collapsed') === '1',
+                darkMode: localStorage.getItem('sidebar-theme') !== 'light',
+                paletteOpen: false,
+            }"
+            x-effect="localStorage.setItem('sidebar-collapsed', sidebarCollapsed ? '1' : '0'); localStorage.setItem('sidebar-theme', darkMode ? 'dark' : 'light')"
+            class="flex min-h-screen bg-gray-100"
+        >
             <livewire:layout.navigation />
+            <livewire:command-palette />
 
             <div class="flex min-w-0 flex-1 flex-col">
                 <!-- Mobile top bar -->
                 <div class="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-3 border-b border-gray-200 bg-white px-4 sm:hidden">
-                    <button @click="sidebarOpen = true" class="text-gray-500 hover:text-gray-700">
+                    <button @click="sidebarOpen = true; sidebarCollapsed = false" class="text-gray-500 hover:text-gray-700">
                         <svg class="size-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
                     </button>
                     <img src="{{ asset('images/logo.png') }}" alt="{{ config('app.name') }}" class="h-6 w-auto">
+                    <div class="ml-auto text-gray-500">
+                        <livewire:layout.notifications />
+                    </div>
                 </div>
 
                 <!-- Page Heading -->

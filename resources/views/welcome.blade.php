@@ -36,8 +36,8 @@
 
                     <div class="mt-10 flex items-center gap-4">
                         @auth
-                            <a href="{{ url('/dashboard') }}" class="rounded-md px-6 py-3 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
-                                Go to Dashboard
+                            <a href="{{ route('drive.index') }}" class="rounded-md px-6 py-3 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
+                                Go to Drive
                             </a>
                         @else
                             <a href="{{ route('login') }}" class="rounded-md px-6 py-3 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
