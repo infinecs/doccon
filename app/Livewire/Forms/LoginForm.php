@@ -22,7 +22,9 @@ class LoginForm extends Form
     public bool $remember = false;
 
     /**
-     * Attempt to authenticate the request's credentials.
+     * Attempt to authenticate the request's credentials. If the account has two-factor
+     * authentication confirmed, the credentials are validated but the session is left
+     * unauthenticated — the caller must then send the user to the 2FA challenge.
      *
      * @throws ValidationException
      */
@@ -30,7 +32,9 @@ class LoginForm extends Form
     {
         $this->ensureIsNotRateLimited();
 
-        if (! Auth::attempt($this->only(['email', 'password']), $this->remember)) {
+        $credentials = $this->only(['email', 'password']);
+
+        if (! Auth::validate($credentials)) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -39,6 +43,33 @@ class LoginForm extends Form
         }
 
         RateLimiter::clear($this->throttleKey());
+
+        $user = Auth::getProvider()->retrieveByCredentials($credentials);
+
+        if ($user->isSuspended()) {
+            throw ValidationException::withMessages([
+                'form.email' => 'This account has been suspended. Contact an administrator.',
+            ]);
+        }
+
+        if ($user->hasEnabledTwoFactorAuthentication()) {
+            session([
+                'login.id' => $user->getKey(),
+                'login.remember' => $this->remember,
+            ]);
+
+            return;
+        }
+
+        Auth::login($user, $this->remember);
+    }
+
+    /**
+     * Whether the last authenticate() call left a two-factor challenge pending.
+     */
+    public function requiresTwoFactorChallenge(): bool
+    {
+        return session()->has('login.id');
     }
 
     /**

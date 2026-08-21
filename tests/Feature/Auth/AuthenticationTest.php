@@ -32,7 +32,7 @@ class AuthenticationTest extends TestCase
 
         $component
             ->assertHasNoErrors()
-            ->assertRedirect(route('dashboard', absolute: false));
+            ->assertRedirect(route('drive.index', absolute: false));
 
         $this->assertAuthenticated();
     }
@@ -54,13 +54,34 @@ class AuthenticationTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_a_user_with_two_factor_confirmed_is_sent_to_the_challenge_instead_of_being_logged_in(): void
+    {
+        $user = User::factory()->create([
+            'two_factor_secret' => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+            'two_factor_confirmed_at' => now(),
+        ]);
+
+        $component = Volt::test('pages.auth.login')
+            ->set('form.email', $user->email)
+            ->set('form.password', 'password');
+
+        $component->call('login');
+
+        $component
+            ->assertHasNoErrors()
+            ->assertRedirect(route('two-factor.login'));
+
+        $this->assertGuest();
+        $this->assertSame($user->id, session('login.id'));
+    }
+
     public function test_navigation_menu_can_be_rendered(): void
     {
         $user = User::factory()->create();
 
         $this->actingAs($user);
 
-        $response = $this->get('/dashboard');
+        $response = $this->get('/drive');
 
         $response
             ->assertOk()

@@ -10,14 +10,21 @@ new class extends Component
 {
     public string $name = '';
     public string $email = '';
+    public string $job_title = '';
+    public string $department = '';
+    public string $phone = '';
 
     /**
      * Mount the component.
      */
     public function mount(): void
     {
-        $this->name = Auth::user()->name;
-        $this->email = Auth::user()->email;
+        $user = Auth::user();
+        $this->name = $user->name;
+        $this->email = $user->email;
+        $this->job_title = $user->job_title ?? '';
+        $this->department = $user->department ?? '';
+        $this->phone = $user->phone ?? '';
     }
 
     /**
@@ -30,7 +37,14 @@ new class extends Component
         $validated = $this->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', Rule::unique(User::class)->ignore($user->id)],
+            'job_title' => ['nullable', 'string', 'max:255'],
+            'department' => ['nullable', 'string', 'max:255'],
+            'phone' => ['nullable', 'string', 'max:50'],
         ]);
+
+        foreach (['job_title', 'department', 'phone'] as $field) {
+            $validated[$field] = $validated[$field] !== '' ? $validated[$field] : null;
+        }
 
         $user->fill($validated);
 
@@ -51,7 +65,7 @@ new class extends Component
         $user = Auth::user();
 
         if ($user->hasVerifiedEmail()) {
-            $this->redirectIntended(default: route('dashboard', absolute: false));
+            $this->redirectIntended(default: route('drive.index', absolute: false));
 
             return;
         }
@@ -102,6 +116,26 @@ new class extends Component
                     @endif
                 </div>
             @endif
+        </div>
+
+        <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
+            <div>
+                <x-input-label for="job_title" :value="__('Job title')" />
+                <x-text-input wire:model="job_title" id="job_title" name="job_title" type="text" class="mt-1 block w-full" autocomplete="organization-title" placeholder="e.g. Compliance Officer" />
+                <x-input-error class="mt-2" :messages="$errors->get('job_title')" />
+            </div>
+
+            <div>
+                <x-input-label for="department" :value="__('Department')" />
+                <x-text-input wire:model="department" id="department" name="department" type="text" class="mt-1 block w-full" autocomplete="organization" placeholder="e.g. Finance" />
+                <x-input-error class="mt-2" :messages="$errors->get('department')" />
+            </div>
+        </div>
+
+        <div>
+            <x-input-label for="phone" :value="__('Phone number')" />
+            <x-text-input wire:model="phone" id="phone" name="phone" type="tel" class="mt-1 block w-full sm:w-1/2" autocomplete="tel" placeholder="e.g. +1 555 123 4567" />
+            <x-input-error class="mt-2" :messages="$errors->get('phone')" />
         </div>
 
         <div class="flex items-center gap-4">

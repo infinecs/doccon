@@ -20,7 +20,13 @@ new #[Layout('layouts.guest')] class extends Component
 
         Session::regenerate();
 
-        $this->redirectIntended(default: route('dashboard', absolute: false), navigate: true);
+        if ($this->form->requiresTwoFactorChallenge()) {
+            $this->redirect(route('two-factor.login'), navigate: true);
+
+            return;
+        }
+
+        $this->redirectIntended(default: route('drive.index', absolute: false), navigate: true);
     }
 }; ?>
 
