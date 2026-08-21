@@ -120,4 +120,116 @@ class UserManagementTest extends TestCase
 
         $this->assertNotNull(User::find($admin->id));
     }
+
+    public function test_an_admin_can_suspend_and_reactivate_a_user(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $target = User::factory()->create();
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->call('toggleSuspend', $target->id)
+            ->assertHasNoErrors();
+
+        $target->refresh();
+        $this->assertTrue($target->isSuspended());
+        $this->assertSame($admin->id, $target->suspended_by);
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->call('toggleSuspend', $target->id);
+
+        $this->assertFalse($target->fresh()->isSuspended());
+    }
+
+    public function test_a_user_cannot_suspend_themselves(): void
+    {
+        $admin = User::factory()->admin()->create();
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->call('toggleSuspend', $admin->id)
+            ->assertForbidden();
+
+        $this->assertFalse($admin->fresh()->isSuspended());
+    }
+
+    public function test_an_admin_cannot_suspend_a_superadmin(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $superadmin = User::factory()->superadmin()->create();
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->call('toggleSuspend', $superadmin->id)
+            ->assertForbidden();
+    }
+
+    public function test_a_suspended_user_cannot_log_in(): void
+    {
+        $user = User::factory()->create();
+        $user->forceFill(['suspended_at' => now()])->save();
+
+        \Livewire\Volt\Volt::test('pages.auth.login')
+            ->set('form.email', $user->email)
+            ->set('form.password', 'password')
+            ->call('login')
+            ->assertHasErrors('form.email');
+
+        $this->assertGuest();
+    }
+
+    public function test_suspending_a_user_mid_session_logs_them_out_on_their_next_request(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user);
+        $this->get(route('drive.index'))->assertOk();
+
+        $user->forceFill(['suspended_at' => now()])->save();
+
+        $this->get(route('drive.index'))->assertRedirect(route('login'));
+        $this->assertGuest();
+    }
+
+    public function test_bulk_suspend_and_reactivate_affect_only_selected_eligible_users(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $userA = User::factory()->create();
+        $userB = User::factory()->create();
+        $superadmin = User::factory()->superadmin()->create();
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->set('selected', [$userA->id, $userB->id, $superadmin->id])
+            ->call('bulkSuspend')
+            ->assertSet('selected', []);
+
+        $this->assertTrue($userA->fresh()->isSuspended());
+        $this->assertTrue($userB->fresh()->isSuspended());
+        $this->assertFalse($superadmin->fresh()->isSuspended());
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->set('selected', [$userA->id])
+            ->call('bulkReactivate');
+
+        $this->assertFalse($userA->fresh()->isSuspended());
+        $this->assertTrue($userB->fresh()->isSuspended());
+    }
+
+    public function test_bulk_delete_skips_users_the_admin_is_not_allowed_to_delete(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $target = User::factory()->create();
+        $superadmin = User::factory()->superadmin()->create();
+
+        Livewire::actingAs($admin)
+            ->test(Users::class)
+            ->set('selected', [$target->id, $superadmin->id])
+            ->call('bulkDelete');
+
+        $this->assertNull(User::find($target->id));
+        $this->assertNotNull(User::find($superadmin->id));
+    }
 }

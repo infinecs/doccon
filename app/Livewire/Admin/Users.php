@@ -27,6 +27,9 @@ class Users extends Component
 
     public string $role = User::ROLE_USER;
 
+    /** @var array<int, int> */
+    public array $selected = [];
+
     public function mount(): void
     {
         Gate::authorize('viewAny', User::class);
@@ -47,6 +50,16 @@ class Users extends Component
         $actor = Auth::user();
 
         return collect(User::ROLES)->filter(fn ($role) => $policy->assignRole($actor, $role))->values();
+    }
+
+    /**
+     * Users the current admin is actually allowed to suspend/delete (excludes
+     * themselves and, for a plain admin, any superadmin).
+     */
+    #[Computed]
+    public function selectableIds(): array
+    {
+        return $this->users->filter(fn (User $user) => Gate::allows('suspend', $user))->pluck('id')->all();
     }
 
     public function openCreate(): void
@@ -124,6 +137,82 @@ class Users extends Component
         Gate::authorize('delete', $target);
 
         $target->delete();
+        unset($this->users);
+    }
+
+    public function toggleSuspend(int $id): void
+    {
+        $target = User::findOrFail($id);
+
+        Gate::authorize('suspend', $target);
+
+        $target->isSuspended()
+            ? $target->forceFill(['suspended_at' => null, 'suspended_by' => null])->save()
+            : $target->forceFill(['suspended_at' => now(), 'suspended_by' => Auth::id()])->save();
+
+        unset($this->users);
+    }
+
+    public function toggleSelected(int $id): void
+    {
+        if (($index = array_search($id, $this->selected, true)) !== false) {
+            array_splice($this->selected, $index, 1);
+        } else {
+            $this->selected[] = $id;
+        }
+    }
+
+    public function toggleSelectAll(): void
+    {
+        $allIds = $this->selectableIds;
+
+        $this->selected = count($this->selected) >= count($allIds) ? [] : $allIds;
+    }
+
+    public function clearSelection(): void
+    {
+        $this->selected = [];
+    }
+
+    public function bulkSuspend(): void
+    {
+        foreach ($this->selected as $id) {
+            $target = User::find($id);
+
+            if ($target && Gate::allows('suspend', $target) && ! $target->isSuspended()) {
+                $target->forceFill(['suspended_at' => now(), 'suspended_by' => Auth::id()])->save();
+            }
+        }
+
+        $this->selected = [];
+        unset($this->users);
+    }
+
+    public function bulkReactivate(): void
+    {
+        foreach ($this->selected as $id) {
+            $target = User::find($id);
+
+            if ($target && Gate::allows('suspend', $target) && $target->isSuspended()) {
+                $target->forceFill(['suspended_at' => null, 'suspended_by' => null])->save();
+            }
+        }
+
+        $this->selected = [];
+        unset($this->users);
+    }
+
+    public function bulkDelete(): void
+    {
+        foreach ($this->selected as $id) {
+            $target = User::find($id);
+
+            if ($target && Gate::allows('delete', $target)) {
+                $target->delete();
+            }
+        }
+
+        $this->selected = [];
         unset($this->users);
     }
 
