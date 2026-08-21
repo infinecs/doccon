@@ -1,5 +1,33 @@
 <div class="py-8">
-    <div class="max-w-7xl mx-auto sm:px-6 lg:px-8" x-data="{ view: localStorage.getItem('drive-view') || 'grid' }" x-effect="localStorage.setItem('drive-view', view)">
+    <div
+        id="drive-dropzone"
+        class="relative max-w-7xl mx-auto sm:px-6 lg:px-8"
+        x-data="{
+            view: localStorage.getItem('drive-view') || 'list',
+            dragging: false,
+            dragCounter: 0,
+            canContribute: @js(! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user())),
+        }"
+        x-effect="localStorage.setItem('drive-view', view)"
+        @dragenter.prevent="if ($event.dataTransfer.types.includes('Files')) { dragCounter++; dragging = true }"
+        @dragleave.prevent="if (dragging) { dragCounter--; if (dragCounter <= 0) { dragging = false; dragCounter = 0 } }"
+        @dragover.prevent
+        @drop.prevent="
+            dragging = false; dragCounter = 0;
+            if (canContribute && $event.dataTransfer.files.length) {
+                $wire.uploadMultiple('uploads', $event.dataTransfer.files, () => $wire.uploadFiles());
+            }
+        "
+    >
+        <div
+            x-show="dragging"
+            x-cloak
+            class="pointer-events-none absolute inset-0 z-40 mx-4 flex items-center justify-center rounded-lg border-2 border-dashed sm:mx-6 lg:mx-8"
+            :class="canContribute ? 'border-primary-500 bg-primary-50/90' : 'border-gray-300 bg-gray-50/90'"
+        >
+            <p class="text-sm font-medium" :class="canContribute ? 'text-primary-700' : 'text-gray-500'" x-text="canContribute ? 'Drop files to upload' : 'You only have view access to this folder'"></p>
+        </div>
+
     <h1 class="text-xl font-semibold text-gray-900">Drive</h1>
 
     <div class="mt-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -16,6 +44,60 @@
         </nav>
 
         <div class="flex items-center gap-2">
+            <div class="relative">
+                <svg class="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z" clip-rule="evenodd" /></svg>
+                <input
+                    type="search"
+                    wire:model.live.debounce.300ms="search"
+                    placeholder="Search Drive&hellip;"
+                    class="w-40 rounded-md border-gray-300 py-2 pl-8 pr-7 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500 sm:w-56 [&::-webkit-search-cancel-button]:hidden"
+                >
+                @if ($this->isSearching)
+                    <button type="button" wire:click="clearSearch" class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                        <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                    </button>
+                @endif
+            </div>
+            @if ($this->allTags->isNotEmpty())
+                <select wire:model.live="tagFilter" class="rounded-md border-gray-300 py-2 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                    <option value="">All tags</option>
+                    @foreach ($this->allTags as $tag)
+                        <option value="{{ $tag->id }}">{{ $tag->name }}</option>
+                    @endforeach
+                </select>
+            @endif
+            <div class="relative" x-data="{ sortOpen: false }" @click.outside="sortOpen = false">
+                <button type="button" @click="sortOpen = ! sortOpen" class="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">
+                    <svg class="size-4 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M2.24 6.8a.75.75 0 001.06.04L6 4.703V16.75a.75.75 0 001.5 0V4.703l2.7 2.137a.75.75 0 101.06-1.08l-4-3.17a.75.75 0 00-.98 0l-4 3.17a.75.75 0 00-.04 1.04zm14.52 6.4a.75.75 0 00-1.06-.04L13 15.297V3.25a.75.75 0 00-1.5 0v12.047l-2.7-2.137a.75.75 0 10-1.06 1.08l4 3.17a.75.75 0 00.98 0l4-3.17a.75.75 0 00.04-1.04z" clip-rule="evenodd" /></svg>
+                    Sort
+                </button>
+                <div
+                    x-show="sortOpen"
+                    x-transition
+                    x-cloak
+                    class="absolute right-0 z-30 mt-2 w-40 rounded-md bg-white py-1 shadow-lg ring-1 ring-black ring-opacity-5"
+                >
+                    @foreach (['name' => 'Name', 'date' => 'Modified', 'size' => 'Size'] as $field => $label)
+                        <button
+                            type="button"
+                            wire:click="sortByField('{{ $field }}')"
+                            @click="sortOpen = false"
+                            class="flex w-full items-center justify-between px-4 py-2 text-start text-sm leading-5 text-gray-700 hover:bg-gray-100"
+                        >
+                            {{ $label }}
+                            @if ($sortBy === $field)
+                                <svg class="size-3.5 text-gray-400" viewBox="0 0 20 20" fill="currentColor">
+                                    @if ($sortDirection === 'asc')
+                                        <path fill-rule="evenodd" d="M10 3a.75.75 0 01.75.75v10.638l3.96-4.158a.75.75 0 111.08 1.04l-5.25 5.5a.75.75 0 01-1.08 0l-5.25-5.5a.75.75 0 111.08-1.04l3.96 4.158V3.75A.75.75 0 0110 3z" clip-rule="evenodd" transform="rotate(180 10 10)" />
+                                    @else
+                                        <path fill-rule="evenodd" d="M10 3a.75.75 0 01.75.75v10.638l3.96-4.158a.75.75 0 111.08 1.04l-5.25 5.5a.75.75 0 01-1.08 0l-5.25-5.5a.75.75 0 111.08-1.04l3.96 4.158V3.75A.75.75 0 0110 3z" clip-rule="evenodd" />
+                                    @endif
+                                </svg>
+                            @endif
+                        </button>
+                    @endforeach
+                </div>
+            </div>
             <div class="inline-flex overflow-hidden rounded-md ring-1 ring-gray-300">
                 <button
                     type="button"
@@ -36,14 +118,16 @@
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 5.75A.75.75 0 013.75 5h12.5a.75.75 0 010 1.5H3.75A.75.75 0 013 5.75zM3 10a.75.75 0 01.75-.75h12.5a.75.75 0 010 1.5H3.75A.75.75 0 013 10zm0 4.25a.75.75 0 01.75-.75h12.5a.75.75 0 010 1.5H3.75a.75.75 0 01-.75-.75z" clip-rule="evenodd" /></svg>
                 </button>
             </div>
-            <button type="button" wire:click="$set('showNewFolderModal', true)" class="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">
-                <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1Z" /></svg>
-                New Folder
-            </button>
-            <button type="button" wire:click="$set('showUploadModal', true)" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
-                <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 3a.75.75 0 0 1 .75.75v8.69l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 0 1 1.06-1.06l2.72 2.72V3.75A.75.75 0 0 1 10 3ZM4 15a.75.75 0 0 1 .75.75v1.5c0 .414.336.75.75.75h9a.75.75 0 0 0 .75-.75v-1.5a.75.75 0 0 1 1.5 0v1.5A2.25 2.25 0 0 1 14.5 19.5h-9A2.25 2.25 0 0 1 3.25 17.25v-1.5A.75.75 0 0 1 4 15Z" clip-rule="evenodd" /></svg>
-                Upload
-            </button>
+            @if (! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user()))
+                <button type="button" wire:click="$set('showNewFolderModal', true)" class="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">
+                    <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1Z" /></svg>
+                    New Folder
+                </button>
+                <button type="button" wire:click="$set('showUploadModal', true)" title="Max file size: 50MB" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
+                    <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 3a.75.75 0 0 1 .75.75v8.69l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 0 1 1.06-1.06l2.72 2.72V3.75A.75.75 0 0 1 10 3ZM4 15a.75.75 0 0 1 .75.75v1.5c0 .414.336.75.75.75h9a.75.75 0 0 0 .75-.75v-1.5a.75.75 0 0 1 1.5 0v1.5A2.25 2.25 0 0 1 14.5 19.5h-9A2.25 2.25 0 0 1 3.25 17.25v-1.5A.75.75 0 0 1 4 15Z" clip-rule="evenodd" /></svg>
+                    Upload
+                </button>
+            @endif
         </div>
     </div>
 
@@ -51,23 +135,123 @@
         <p class="mt-3 text-sm text-red-600">{{ $message }}</p>
     @enderror
 
-    @if ($this->folders->isEmpty() && $this->documents->isEmpty())
+    @if (count($duplicateWarnings) > 0)
+        <div class="mt-3 rounded-md bg-amber-50 p-3 ring-1 ring-inset ring-amber-200">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start gap-2">
+                    <svg class="mt-0.5 size-4 shrink-0 text-amber-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6Zm0 8a1 1 0 100-2 1 1 0 000 2Z" clip-rule="evenodd" /></svg>
+                    <ul class="space-y-1 text-sm text-amber-800">
+                        @foreach ($duplicateWarnings as $warning)
+                            <li>{{ $warning }}</li>
+                        @endforeach
+                    </ul>
+                </div>
+                <button type="button" wire:click="dismissDuplicateWarnings" class="shrink-0 text-amber-500 hover:text-amber-700">
+                    <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                </button>
+            </div>
+        </div>
+    @endif
+
+    @if ($this->isSearching)
+        <div class="mt-3 flex flex-wrap items-center gap-3 rounded-md bg-white p-3 ring-1 ring-gray-200">
+            <select wire:model.live="fileTypeFilter" class="rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                <option value="">All file types</option>
+                <option value="pdf">PDF</option>
+                <option value="image">Image</option>
+                <option value="docx">Word (.docx)</option>
+                <option value="text">Text</option>
+            </select>
+            <div class="flex items-center gap-1.5 text-sm text-gray-500">
+                <span>Uploaded</span>
+                <input type="date" wire:model.live="uploadedAfter" class="rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                <span>to</span>
+                <input type="date" wire:model.live="uploadedBefore" class="rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+            </div>
+            <div class="flex items-center gap-1.5 text-sm text-gray-500">
+                <span>Size (KB)</span>
+                <input type="number" min="0" wire:model.live.debounce.500ms="minSizeKb" placeholder="Min" class="w-20 rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                <span>to</span>
+                <input type="number" min="0" wire:model.live.debounce.500ms="maxSizeKb" placeholder="Max" class="w-20 rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+            </div>
+            @if ($this->isFilteringSearch)
+                <button type="button" wire:click="$set('fileTypeFilter', ''); $set('uploadedAfter', ''); $set('uploadedBefore', ''); $set('minSizeKb', ''); $set('maxSizeKb', '')" class="text-sm font-medium text-gray-500 hover:text-gray-700">
+                    Clear filters
+                </button>
+            @endif
+        </div>
+    @endif
+
+    @php
+        $folderColorClasses = [
+            'red' => 'text-red-500', 'orange' => 'text-orange-500', 'amber' => 'text-amber-500',
+            'green' => 'text-green-500', 'teal' => 'text-teal-500', 'blue' => 'text-blue-500',
+            'purple' => 'text-purple-500', 'pink' => 'text-pink-500', 'gray' => 'text-gray-500',
+        ];
+        $tagColorClasses = [
+            'red' => 'bg-red-50 text-red-700 ring-red-200', 'orange' => 'bg-orange-50 text-orange-700 ring-orange-200',
+            'amber' => 'bg-amber-50 text-amber-700 ring-amber-200', 'green' => 'bg-green-50 text-green-700 ring-green-200',
+            'teal' => 'bg-teal-50 text-teal-700 ring-teal-200', 'blue' => 'bg-blue-50 text-blue-700 ring-blue-200',
+            'purple' => 'bg-purple-50 text-purple-700 ring-purple-200', 'pink' => 'bg-pink-50 text-pink-700 ring-pink-200',
+            'gray' => 'bg-gray-100 text-gray-600 ring-gray-200',
+        ];
+    @endphp
+
+    @if (count($selected) > 0)
+        <div class="mt-4 flex items-center justify-between rounded-md bg-primary-50 px-4 py-2 ring-1 ring-primary-200">
+            <p class="text-sm font-medium text-primary-700">{{ count($selected) }} selected</p>
+            <div class="flex items-center gap-4">
+                <button type="button" wire:click="bulkDownload" class="text-sm font-medium text-primary-700 hover:text-primary-900">
+                    Download
+                </button>
+                <button type="button" wire:click="openBulkTag" class="text-sm font-medium text-primary-700 hover:text-primary-900">
+                    Tag
+                </button>
+                <button
+                    type="button"
+                    @click="$dispatch('confirm-modal', {
+                        title: 'Delete selected items?',
+                        message: 'Move {{ count($selected) }} selected item(s) to Trash? You can restore them later.',
+                        confirmLabel: 'Delete',
+                        action: 'deleteSelected',
+                        params: [],
+                    })"
+                    class="text-sm font-medium text-red-600 hover:text-red-800"
+                >
+                    Delete
+                </button>
+                <button type="button" wire:click="clearSelection" class="text-sm font-medium text-gray-600 hover:text-gray-800">Clear selection</button>
+            </div>
+        </div>
+    @endif
+
+    @if ($this->items->isEmpty())
         <div class="mt-6 flex flex-col items-center justify-center rounded-lg bg-white px-6 py-16 text-center ring-1 ring-gray-200">
-            <svg class="size-12 text-gray-300" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
-            <p class="mt-3 text-sm font-medium text-gray-900">This folder is empty</p>
-            <p class="text-sm text-gray-500">Upload a file or create a folder to get started.</p>
+            @if ($this->isSearching)
+                <svg class="size-12 text-gray-300" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z" clip-rule="evenodd" /></svg>
+                <p class="mt-3 text-sm font-medium text-gray-900">No results for &ldquo;{{ trim($search) }}&rdquo;</p>
+                <p class="text-sm text-gray-500">Try a different name or check your spelling.</p>
+            @else
+                <svg class="size-12 text-gray-300" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+                <p class="mt-3 text-sm font-medium text-gray-900">This folder is empty</p>
+                @if (! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user()))
+                    <p class="text-sm text-gray-500">Upload a file, or drag and drop files here.</p>
+                @else
+                    <p class="text-sm text-gray-500">You have view-only access to this folder.</p>
+                @endif
+            @endif
         </div>
     @else
-        {{-- Folders --}}
-        @if ($this->folders->isNotEmpty())
-            <h2 class="mt-6 text-xs font-semibold uppercase tracking-wide text-gray-400">Folders</h2>
-
-            {{-- Grid --}}
-            <div x-show="view === 'grid'" x-cloak class="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                @foreach ($this->folders as $folder)
-                    <div wire:key="folder-grid-{{ $folder->id }}" class="relative rounded-lg bg-white p-4 ring-1 ring-gray-200 hover:ring-primary-300">
-                        <x-drive.folder-menu :folder="$folder">
-                            <svg class="size-8 shrink-0 text-primary-600" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+        {{-- Grid --}}
+        <div x-show="view === 'grid'" x-cloak class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            @foreach ($this->items as $item)
+                @php $folder = $item['type'] === 'folder' ? $item['model'] : null; @endphp
+                @php $document = $item['type'] === 'document' ? $item['model'] : null; @endphp
+                @php $itemSelected = in_array($item['key'], $selected); @endphp
+                <div wire:key="grid-{{ $item['key'] }}" class="group relative rounded-lg bg-white p-4 ring-1 {{ $itemSelected ? 'bg-primary-50 ring-2 ring-primary-500' : 'ring-gray-200 hover:ring-primary-300' }}">
+                    @if ($folder)
+                        <x-drive.folder-menu :folder="$folder" :selected="$itemSelected" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null">
+                            <svg class="size-8 shrink-0 {{ $folderColorClasses[$folder->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
                             <span class="min-w-0 flex-1">
                                 <span class="flex items-center gap-1">
                                     <span class="block truncate text-sm font-medium text-gray-900">{{ $folder->name }}</span>
@@ -76,87 +260,164 @@
                                     @endif
                                 </span>
                                 <span class="block text-xs text-gray-500">{{ $folder->children_count }} folders &middot; {{ $folder->documents_count }} files</span>
+                                @if ($item['location'])
+                                    <span class="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
+                                        <svg class="size-3 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+                                        {{ $item['location'] }}
+                                    </span>
+                                @endif
                             </span>
-                            <svg class="size-4 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path d="M10 5.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 11.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 17.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" /></svg>
                         </x-drive.folder-menu>
-                    </div>
-                @endforeach
-            </div>
+                    @else
+                        <x-drive.document-menu :document="$document" :selected="$itemSelected" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null">
+                            <svg class="size-8 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
+                            <span class="min-w-0 flex-1">
+                                <span class="block truncate text-sm font-medium text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
+                                <span class="mt-1 block">
+                                    @if ($document->isApproved())
+                                        <span class="inline-flex items-center rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-200">Approved</span>
+                                    @elseif ($document->isRejected())
+                                        <span class="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200">Rejected</span>
+                                    @else
+                                        <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">Pending approval</span>
+                                    @endif
+                                </span>
+                                @if ($item['location'])
+                                    <span class="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
+                                        <svg class="size-3 shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+                                        {{ $item['location'] }}
+                                    </span>
+                                @endif
+                                @if ($item['matched_in_content'] ?? false)
+                                    <span class="mt-0.5 inline-flex items-center rounded-full bg-primary-50 px-1.5 py-0.5 text-xs font-medium text-primary-700 ring-1 ring-inset ring-primary-200">Matched inside file</span>
+                                @endif
+                                @if ($item['tags']->isNotEmpty())
+                                    <span class="mt-1 flex flex-wrap gap-1">
+                                        @foreach ($item['tags'] as $tag)
+                                            <span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset {{ $tagColorClasses[$tag->color] ?? $tagColorClasses['gray'] }}">{{ $tag->name }}</span>
+                                        @endforeach
+                                    </span>
+                                @endif
+                            </span>
+                        </x-drive.document-menu>
+                    @endif
+                </div>
+            @endforeach
+        </div>
 
-            {{-- List --}}
-            <div x-show="view === 'list'" x-cloak class="mt-2 divide-y divide-gray-100 rounded-lg bg-white ring-1 ring-gray-200">
-                @foreach ($this->folders as $folder)
-                    <div wire:key="folder-list-{{ $folder->id }}" class="relative first:rounded-t-lg last:rounded-b-lg hover:bg-gray-50">
-                        <x-drive.folder-menu :folder="$folder" class="flex w-full items-center gap-3 px-4 py-3 text-left">
-                            <svg class="size-5 shrink-0 text-primary-600" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
-                            <span class="text-sm font-medium text-gray-900">{{ $folder->name }}</span>
-                            @if ($folder->isRestricted())
-                                <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clip-rule="evenodd" /></svg>
-                            @endif
-                            <span class="ml-auto hidden text-sm text-gray-500 sm:inline">{{ $folder->children_count }} folders &middot; {{ $folder->documents_count }} files</span>
-                            <svg class="size-4 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path d="M10 5.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 11.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 17.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" /></svg>
-                        </x-drive.folder-menu>
-                    </div>
-                @endforeach
-            </div>
-        @endif
+        {{-- List --}}
+        <div x-show="view === 'list'" x-cloak class="mt-4 rounded-lg bg-white ring-1 ring-gray-200">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="w-10 rounded-tl-lg px-4 py-2.5">
+                            <input
+                                type="checkbox"
+                                wire:click="toggleSelectAll"
+                                @checked(count($selected) > 0 && count($selected) >= $this->items->count())
+                                class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+                            >
+                        </th>
+                        <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                            <button type="button" wire:click="sortByField('name')" class="inline-flex items-center gap-1 hover:text-gray-700">
+                                Name
+                                @if ($sortBy === 'name')
+                                    <svg class="size-3 {{ $sortDirection === 'desc' ? 'rotate-180' : '' }}" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M14.77 12.79a.75.75 0 01-1.06.02L10 9.06l-3.71 3.75a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z" clip-rule="evenodd" /></svg>
+                                @endif
+                            </button>
+                        </th>
+                        <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Action</th>
+                        <th class="rounded-tr-lg px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:rounded-tr-none">Status</th>
+                        <th class="hidden px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:table-cell">Uploaded by</th>
+                        <th class="hidden px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:table-cell">
+                            <button type="button" wire:click="sortByField('date')" class="inline-flex items-center gap-1 hover:text-gray-700">
+                                Modified
+                                @if ($sortBy === 'date')
+                                    <svg class="size-3 {{ $sortDirection === 'desc' ? 'rotate-180' : '' }}" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M14.77 12.79a.75.75 0 01-1.06.02L10 9.06l-3.71 3.75a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z" clip-rule="evenodd" /></svg>
+                                @endif
+                            </button>
+                        </th>
+                        <th class="hidden px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:table-cell sm:rounded-tr-lg">
+                            <button type="button" wire:click="sortByField('size')" class="inline-flex items-center gap-1 hover:text-gray-700">
+                                Size
+                                @if ($sortBy === 'size')
+                                    <svg class="size-3 {{ $sortDirection === 'desc' ? 'rotate-180' : '' }}" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M14.77 12.79a.75.75 0 01-1.06.02L10 9.06l-3.71 3.75a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z" clip-rule="evenodd" /></svg>
+                                @endif
+                            </button>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                    @foreach ($this->items as $item)
+                        @php $folder = $item['type'] === 'folder' ? $item['model'] : null; @endphp
+                        @php $document = $item['type'] === 'document' ? $item['model'] : null; @endphp
+                        @php $itemSelected = in_array($item['key'], $selected); @endphp
+                        <tr
+                            wire:key="list-{{ $item['key'] }}"
+                            @contextmenu.prevent="Alpine.$data($el.querySelector('[data-item-menu]')).openAtCursor($event)"
+                            class="{{ $itemSelected ? 'bg-primary-50' : 'hover:bg-gray-50' }} [&:last-child>td:first-child]:rounded-bl-lg [&:last-child>td:last-child]:rounded-br-lg"
+                        >
+                            <td class="px-4 py-3">
+                                <input type="checkbox" wire:model.live="selected" value="{{ $item['key'] }}" class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500">
+                            </td>
 
-        {{-- Documents --}}
-        @if ($this->documents->isNotEmpty())
-            <h2 class="mt-6 text-xs font-semibold uppercase tracking-wide text-gray-400">Files</h2>
-
-            {{-- Grid --}}
-            <div x-show="view === 'grid'" x-cloak class="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
-                @foreach ($this->documents as $document)
-                    <div wire:key="document-grid-{{ $document->id }}" class="flex flex-col gap-2 rounded-lg bg-white p-4 ring-1 ring-gray-200">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <svg class="size-6 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
-                            <span class="truncate text-sm font-medium text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
-                        </div>
-                        <div>
-                            @if ($document->isApproved())
-                                <span class="inline-flex items-center rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-200">Approved</span>
-                            @elseif ($document->isRejected())
-                                <span class="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200">Rejected</span>
-                            @else
-                                <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">Pending approval</span>
-                            @endif
-                        </div>
-                        <div class="flex items-center gap-3 text-sm">
-                            @can('view', $document)
-                                <a href="{{ route('documents.download', $document) }}" class="font-medium text-primary-700 hover:text-primary-900">Download</a>
-                            @endcan
-                            @can('delete', $document)
-                                <button type="button" wire:click="deleteDocument({{ $document->id }})" wire:confirm="Delete this file?" class="font-medium text-red-600 hover:text-red-800">Delete</button>
-                            @endcan
-                        </div>
-                    </div>
-                @endforeach
-            </div>
-
-            {{-- List --}}
-            <div x-show="view === 'list'" x-cloak class="mt-2 overflow-hidden rounded-lg bg-white ring-1 ring-gray-200">
-                <table class="min-w-full divide-y divide-gray-200">
-                    <thead class="bg-gray-50">
-                        <tr>
-                            <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Name</th>
-                            <th class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">Status</th>
-                            <th class="hidden px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:table-cell">Uploaded by</th>
-                            <th class="hidden px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-gray-500 sm:table-cell">Size</th>
-                            <th class="px-4 py-2.5"></th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-100">
-                        @foreach ($this->documents as $document)
-                            <tr wire:key="document-list-{{ $document->id }}">
+                            @if ($folder)
+                                <td class="px-4 py-3" colspan="1">
+                                    <x-drive.folder-menu :folder="$folder" :selected="$itemSelected" :show-checkbox="false" :show-dots="false" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null" class="flex items-center gap-2 text-left">
+                                        <svg class="size-5 shrink-0 {{ $folderColorClasses[$folder->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+                                        <span class="truncate text-sm font-medium text-gray-900">{{ $folder->name }}</span>
+                                        @if ($folder->isRestricted())
+                                            <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clip-rule="evenodd" /></svg>
+                                        @endif
+                                    </x-drive.folder-menu>
+                                    @if ($item['location'])
+                                        <p class="mt-0.5 pl-7 text-xs text-gray-400">In {{ $item['location'] }}</p>
+                                    @endif
+                                </td>
                                 <td class="px-4 py-3">
-                                    <div class="flex items-center gap-2 min-w-0">
+                                    <button
+                                        type="button"
+                                        @click.stop="Alpine.$data($el.closest('tr').querySelector('[data-item-menu]')).openAtCursor($event)"
+                                        class="shrink-0 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                                    >
+                                        <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 5.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 11.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 17.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" /></svg>
+                                    </button>
+                                </td>
+                                <td class="px-4 py-3 text-sm text-gray-400">&mdash;</td>
+                                <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $folder->user->name }}</td>
+                                <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $folder->created_at->format('M j, Y g:i A') }}">{{ $folder->created_at->diffForHumans() }}</td>
+                                <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $folder->children_count }} folders &middot; {{ $folder->documents_count }} files</td>
+                            @else
+                                <td class="px-4 py-3">
+                                    <x-drive.document-menu :document="$document" :selected="$itemSelected" :show-checkbox="false" :show-dots="false" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null" class="flex items-center gap-2 text-left">
                                         <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                                         <span class="truncate text-sm text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
-                                    </div>
+                                    </x-drive.document-menu>
                                     @if ($document->isRejected() && $document->rejection_reason && $document->user_id === auth()->id())
-                                        <p class="mt-0.5 text-xs text-red-600">Rejected: {{ $document->rejection_reason }}</p>
+                                        <p class="mt-0.5 pl-7 text-xs text-red-600">Rejected: {{ $document->rejection_reason }}</p>
                                     @endif
+                                    @if ($item['location'])
+                                        <p class="mt-0.5 pl-7 text-xs text-gray-400">In {{ $item['location'] }}</p>
+                                    @endif
+                                    @if ($item['matched_in_content'] ?? false)
+                                        <p class="mt-0.5 pl-7"><span class="inline-flex items-center rounded-full bg-primary-50 px-1.5 py-0.5 text-xs font-medium text-primary-700 ring-1 ring-inset ring-primary-200">Matched inside file</span></p>
+                                    @endif
+                                    @if ($item['tags']->isNotEmpty())
+                                        <p class="mt-1 flex flex-wrap gap-1 pl-7">
+                                            @foreach ($item['tags'] as $tag)
+                                                <span class="inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset {{ $tagColorClasses[$tag->color] ?? $tagColorClasses['gray'] }}">{{ $tag->name }}</span>
+                                            @endforeach
+                                        </p>
+                                    @endif
+                                </td>
+                                <td class="px-4 py-3">
+                                    <button
+                                        type="button"
+                                        @click.stop="Alpine.$data($el.closest('tr').querySelector('[data-item-menu]')).openAtCursor($event)"
+                                        class="shrink-0 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+                                    >
+                                        <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 5.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 11.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 17.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" /></svg>
+                                    </button>
                                 </td>
                                 <td class="px-4 py-3">
                                     @if ($document->isApproved())
@@ -168,25 +429,14 @@
                                     @endif
                                 </td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $document->user->name }}</td>
+                                <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $document->created_at->format('M j, Y g:i A') }}">{{ $document->created_at->diffForHumans() }}</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ number_format($document->size / 1024, 1) }} KB</td>
-                                <td class="px-4 py-3 text-right">
-                                    <div class="flex items-center justify-end gap-3">
-                                        @can('view', $document)
-                                            <a href="{{ route('documents.download', $document) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
-                                        @endcan
-                                        @can('delete', $document)
-                                            <button type="button" wire:click="deleteDocument({{ $document->id }})" wire:confirm="Delete this file?" class="text-sm font-medium text-red-600 hover:text-red-800">
-                                                Delete
-                                            </button>
-                                        @endcan
-                                    </div>
-                                </td>
-                            </tr>
-                        @endforeach
-                    </tbody>
-                </table>
-            </div>
-        @endif
+                            @endif
+                        </tr>
+                    @endforeach
+                </tbody>
+            </table>
+        </div>
     @endif
 
     {{-- New Folder Modal --}}
@@ -208,16 +458,79 @@
         </div>
     @endif
 
+    {{-- Rename Modal --}}
+    @if ($renamingKey)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="cancelRename">
+            <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">
+                <h2 class="text-lg font-medium text-gray-900">Rename</h2>
+                <form wire:submit="saveRename" class="mt-4">
+                    <x-input-label for="renamingName" value="Name" />
+                    <x-text-input wire:model="renamingName" id="renamingName" class="mt-1 block w-full" autofocus />
+                    <x-input-error :messages="$errors->get('renamingName')" class="mt-2" />
+
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="button" wire:click="cancelRename" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                        <x-primary-button>Save</x-primary-button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- Bulk Tag Modal --}}
+    @if ($showBulkTagModal)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeBulkTag">
+            <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">
+                <h2 class="text-lg font-medium text-gray-900">Tag {{ count($selected) }} item(s)</h2>
+                <p class="mt-1 text-sm text-gray-500">Adds one tag to every selected document. Folders in the selection are skipped.</p>
+
+                <form wire:submit="applyBulkTag" class="mt-4">
+                    <x-input-label for="newBulkTagName" value="Tag name" />
+                    <input
+                        wire:model="newBulkTagName"
+                        id="newBulkTagName"
+                        list="existing-tag-names-bulk"
+                        autofocus
+                        placeholder="e.g. Contract, Q3, Urgent"
+                        class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500"
+                    >
+                    <datalist id="existing-tag-names-bulk">
+                        @foreach ($this->allTags as $tag)
+                            <option value="{{ $tag->name }}"></option>
+                        @endforeach
+                    </datalist>
+                    <x-input-error :messages="$errors->get('newBulkTagName')" class="mt-2" />
+
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="button" wire:click="closeBulkTag" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                        <x-primary-button>Apply tag</x-primary-button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
     {{-- Upload Modal --}}
     @if ($showUploadModal)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="$set('showUploadModal', false)">
             <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
                 <h2 class="text-lg font-medium text-gray-900">Upload files</h2>
-                <p class="mt-1 text-sm text-gray-500">Uploaded files require approval before others can access them.</p>
+                <p class="mt-1 text-sm text-gray-500">Uploaded files require approval before others can access them. Max 50MB per file.</p>
 
-                <form wire:submit="upload" class="mt-4">
-                    <input type="file" wire:model="uploads" multiple class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100" />
+                <form wire:submit="uploadFiles" class="mt-4" x-data="{ uploadError: false }">
+                    <input
+                        type="file"
+                        wire:model="uploads"
+                        multiple
+                        x-on:livewire-upload-start="uploadError = false"
+                        x-on:livewire-upload-error="uploadError = true"
+                        class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
+                    />
                     <x-input-error :messages="$errors->get('uploads.*')" class="mt-2" />
+
+                    <p x-show="uploadError" x-cloak class="mt-2 text-sm text-red-600">
+                        One or more files failed to upload. They may exceed the 50MB size limit, or the connection was interrupted &mdash; please try again.
+                    </p>
 
                     <div wire:loading wire:target="uploads" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
 
@@ -231,7 +544,7 @@
 
                     <div class="mt-6 flex justify-end gap-3">
                         <button type="button" wire:click="$set('showUploadModal', false)" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
-                        <x-primary-button wire:loading.attr="disabled" wire:target="upload">Upload</x-primary-button>
+                        <x-primary-button wire:loading.attr="disabled" wire:target="uploadFiles">Upload</x-primary-button>
                     </div>
                 </form>
             </div>
@@ -245,9 +558,9 @@
                 <h2 class="text-lg font-medium text-gray-900">{{ $this->managingFolder->name }} &mdash; access</h2>
                 <p class="mt-1 text-sm text-gray-500">
                     @if ($this->managingFolder->isRestricted())
-                        Only people listed below can see this folder. Approvers can approve uploads inside it.
+                        Only the people and teams listed below can see this folder. Viewers can only view and download; editors can also upload and organize; approvers can also approve uploads. Team members automatically gain access as they join or leave the team.
                     @else
-                        This folder is currently open to everyone. Add someone below to restrict it.
+                        This folder is currently open to everyone. Add a person or team below to restrict it.
                     @endif
                 </p>
 
@@ -255,13 +568,20 @@
                     @forelse ($this->managingFolder->permissions as $permission)
                         <li wire:key="perm-{{ $permission->id }}" class="flex items-center justify-between rounded-md px-2 py-1.5 hover:bg-gray-50">
                             <div class="flex items-center gap-2">
-                                <span class="text-sm text-gray-900">{{ $permission->user->name }}</span>
+                                @if ($permission->isTeamGrant())
+                                    <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path d="M9 12a4 4 0 100-8 4 4 0 000 8zM17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-8.13a4 4 0 110 8 4 4 0 010-8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                                @endif
+                                <span class="text-sm text-gray-900">{{ $permission->subjectName() }}</span>
+                                @if ($permission->isTeamGrant())
+                                    <span class="text-xs text-gray-400">(team)</span>
+                                @endif
                                 <span @class([
                                     'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset',
                                     'bg-teal-50 text-teal-700 ring-teal-200' => $permission->isApprover(),
-                                    'bg-gray-100 text-gray-600 ring-gray-200' => ! $permission->isApprover(),
+                                    'bg-primary-50 text-primary-700 ring-primary-200' => $permission->isEditor(),
+                                    'bg-gray-100 text-gray-600 ring-gray-200' => $permission->isViewer(),
                                 ])>
-                                    {{ $permission->isApprover() ? 'Approver' : 'Member' }}
+                                    {{ $permission->label() }}
                                 </span>
                             </div>
                             <button type="button" wire:click="removeFolderPermission({{ $permission->id }})" class="text-xs font-medium text-red-600 hover:text-red-800">Remove</button>
@@ -285,7 +605,8 @@
                         <div>
                             <x-input-label value="As" />
                             <select wire:model="newPermissionAccess" class="mt-1 block rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm">
-                                <option value="member">Member</option>
+                                <option value="viewer">Can view</option>
+                                <option value="editor">Can edit</option>
                                 <option value="approver">Approver</option>
                             </select>
                         </div>
@@ -307,7 +628,8 @@
                             <div>
                                 <x-input-label value="As" />
                                 <select wire:model="newPermissionAccess" class="mt-1 block rounded-md border-gray-300 shadow-sm focus:border-primary-500 focus:ring-primary-500 text-sm">
-                                    <option value="member">Member</option>
+                                    <option value="viewer">Can view</option>
+                                    <option value="editor">Can edit</option>
                                     <option value="approver">Approver</option>
                                 </select>
                             </div>
@@ -322,5 +644,516 @@
             </div>
         </div>
     @endif
+
+    {{-- Folder Details Modal --}}
+    @if ($this->folderDetails)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeFolderDetails">
+            <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
+                <div class="flex items-center gap-2">
+                    <svg class="size-6 shrink-0 {{ $folderColorClasses[$this->folderDetails->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+                    <h2 class="text-lg font-medium text-gray-900">{{ $this->folderDetails->name }}</h2>
+                </div>
+
+                <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <dt class="text-gray-500">Location</dt>
+                    <dd class="text-gray-900">{{ $this->folderDetails->parent?->name ?? 'Drive (root)' }}</dd>
+                    <dt class="text-gray-500">Created by</dt>
+                    <dd class="text-gray-900">{{ $this->folderDetails->user->name }}</dd>
+                    <dt class="text-gray-500">Created</dt>
+                    <dd class="text-gray-900" title="{{ $this->folderDetails->created_at->format('M j, Y g:i A') }}">{{ $this->folderDetails->created_at->diffForHumans() }}</dd>
+                    <dt class="text-gray-500">Contents</dt>
+                    <dd class="text-gray-900">{{ $this->folderDetails->children_count }} folders &middot; {{ $this->folderDetails->documents_count }} files</dd>
+                </dl>
+
+                <div class="mt-5 border-t border-gray-100 pt-4">
+                    <h3 class="text-sm font-medium text-gray-900">Access</h3>
+                    @if (! $this->folderDetails->isRestricted())
+                        <p class="mt-1 text-sm text-gray-500">This folder is open to everyone.</p>
+                    @else
+                        @php
+                            $grouped = $this->folderDetails->permissions->groupBy('access');
+                            $accessGroups = [
+                                'approver' => 'Approvers (can view, edit & approve)',
+                                'editor' => 'Editors (can view & edit)',
+                                'viewer' => 'Viewers (view only)',
+                            ];
+                        @endphp
+                        <div class="mt-2 space-y-3">
+                            @foreach ($accessGroups as $accessKey => $accessLabel)
+                                @if ($grouped->has($accessKey))
+                                    <div>
+                                        <p class="text-xs font-medium uppercase tracking-wide text-gray-400">{{ $accessLabel }}</p>
+                                        <ul class="mt-1 space-y-1">
+                                            @foreach ($grouped->get($accessKey) as $permission)
+                                                <li class="flex items-center gap-1.5 text-sm text-gray-700">
+                                                    @if ($permission->isTeamGrant())
+                                                        <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path d="M9 12a4 4 0 100-8 4 4 0 000 8zM17 20h5v-2a4 4 0 00-3-3.87M9 20H4v-2a4 4 0 013-3.87m6-8.13a4 4 0 110 8 4 4 0 010-8z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                                                    @endif
+                                                    {{ $permission->subjectName() }}
+                                                    @if ($permission->isTeamGrant())
+                                                        <span class="text-xs text-gray-400">(team)</span>
+                                                    @endif
+                                                </li>
+                                            @endforeach
+                                        </ul>
+                                    </div>
+                                @endif
+                            @endforeach
+                        </div>
+                    @endif
+                </div>
+
+                <div class="mt-5 border-t border-gray-100 pt-4">
+                    <h3 class="text-sm font-medium text-gray-900">Access history</h3>
+                    @if ($this->folderDetailsPermissionActivities->isEmpty())
+                        <p class="mt-1 text-sm text-gray-500">No access changes recorded yet.</p>
+                    @else
+                        <ul class="mt-2 max-h-48 space-y-2 overflow-y-auto">
+                            @foreach ($this->folderDetailsPermissionActivities as $activity)
+                                <li class="flex items-start gap-2 text-sm">
+                                    <span @class([
+                                        'mt-0.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset shrink-0',
+                                        'bg-green-50 text-green-700 ring-green-200' => $activity->action === 'granted',
+                                        'bg-red-50 text-red-700 ring-red-200' => $activity->action === 'revoked',
+                                        'bg-amber-50 text-amber-700 ring-amber-200' => $activity->action === 'changed',
+                                    ])>
+                                        {{ ucfirst($activity->action) }}
+                                    </span>
+                                    <span class="min-w-0 flex-1 text-gray-700">
+                                        {{ $activity->summary() }}
+                                        <span class="text-gray-400" title="{{ $activity->created_at->format('M j, Y g:i A') }}">&middot; {{ $activity->created_at->diffForHumans() }}</span>
+                                    </span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </div>
+
+                <div class="mt-5 border-t border-gray-100 pt-4">
+                    <h3 class="text-sm font-medium text-gray-900">File history</h3>
+                    @if ($this->folderDetailsActivities->isEmpty())
+                        <p class="mt-1 text-sm text-gray-500">No file activity recorded yet.</p>
+                    @else
+                        <ul class="mt-2 max-h-48 space-y-2 overflow-y-auto">
+                            @foreach ($this->folderDetailsActivities as $activity)
+                                <li class="flex items-start gap-2 text-sm">
+                                    <span @class([
+                                        'mt-0.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset shrink-0',
+                                        'bg-green-50 text-green-700 ring-green-200' => $activity->action === 'uploaded',
+                                        'bg-red-50 text-red-700 ring-red-200' => $activity->action === 'deleted',
+                                        'bg-primary-50 text-primary-700 ring-primary-200' => in_array($activity->action, ['restored', 'version_restored', 'resubmitted'], true),
+                                        'bg-amber-50 text-amber-700 ring-amber-200' => $activity->action === 'versioned',
+                                    ])>
+                                        {{ $activity->label() }}
+                                    </span>
+                                    <span class="min-w-0 flex-1 text-gray-700">
+                                        <span class="font-medium text-gray-900">{{ $activity->document_name }}</span>
+                                        by {{ $activity->user->name ?? 'a deleted user' }}
+                                        <span class="text-gray-400" title="{{ $activity->created_at->format('M j, Y g:i A') }}">&middot; {{ $activity->created_at->diffForHumans() }}</span>
+                                    </span>
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                </div>
+
+                <div class="mt-5 text-right">
+                    <button type="button" wire:click="closeFolderDetails" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Version History Modal --}}
+    @if ($this->versionHistoryDocument)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeVersionHistory">
+            <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+                <div class="flex items-center gap-2">
+                    <svg class="size-6 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
+                    <h2 class="truncate text-lg font-medium text-gray-900">{{ $this->versionHistoryDocument->original_name }}</h2>
+                </div>
+
+                <ul class="mt-4 max-h-80 space-y-2 overflow-y-auto">
+                    <li class="flex items-center justify-between rounded-md bg-primary-50 px-3 py-2 ring-1 ring-primary-200">
+                        <div>
+                            <p class="text-sm font-medium text-gray-900">Version {{ $this->versionHistoryDocument->current_version }} <span class="font-normal text-primary-700">(current)</span></p>
+                            <p class="text-xs text-gray-500">{{ number_format($this->versionHistoryDocument->size / 1024, 1) }} KB &middot; {{ $this->versionHistoryDocument->updated_at->diffForHumans() }}</p>
+                        </div>
+                        <div class="flex items-center gap-3">
+                            @if ($this->versionHistoryDocument->isPreviewable())
+                                <button type="button" wire:click="openPreview({{ $this->versionHistoryDocument->id }})" class="text-sm font-medium text-primary-700 hover:text-primary-900">Preview</button>
+                            @endif
+                            <a href="{{ route('documents.download', $this->versionHistoryDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                        </div>
+                    </li>
+
+                    @forelse ($this->versionHistoryVersions as $version)
+                        <li class="flex items-center justify-between rounded-md px-3 py-2 hover:bg-gray-50">
+                            <div>
+                                <p class="text-sm font-medium text-gray-900">Version {{ $version->version_number }}</p>
+                                <p class="text-xs text-gray-500">
+                                    {{ number_format($version->size / 1024, 1) }} KB &middot; {{ $version->uploadedBy?->name ?? 'Unknown' }} &middot; {{ $version->created_at->diffForHumans() }}
+                                </p>
+                            </div>
+                            <div class="flex items-center gap-3">
+                                <a href="{{ route('documents.versions.download', [$this->versionHistoryDocument, $version]) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                                @can('organize', $this->versionHistoryDocument)
+                                    <button
+                                        type="button"
+                                        @click="$dispatch('confirm-modal', {
+                                            title: 'Restore this version?',
+                                            message: 'Make version {{ $version->version_number }} the current version? The current content will be kept in history.',
+                                            confirmLabel: 'Restore',
+                                            action: 'restoreVersion',
+                                            params: [{{ $this->versionHistoryDocument->id }}, {{ $version->id }}],
+                                        })"
+                                        class="text-sm font-medium text-gray-600 hover:text-gray-800"
+                                    >
+                                        Restore
+                                    </button>
+                                @endcan
+                            </div>
+                        </li>
+                    @empty
+                        <li class="px-3 py-2 text-sm text-gray-500">No earlier versions yet. Uploading a file with the same name here will create one.</li>
+                    @endforelse
+                </ul>
+
+                <div class="mt-5 text-right">
+                    <button type="button" wire:click="closeVersionHistory" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Preview Modal --}}
+    @if ($this->previewDocument)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/80 px-4 py-8" wire:click.self="closePreview">
+            <div class="flex h-[85vh] w-full max-w-4xl flex-col rounded-lg bg-white shadow-xl">
+                <div class="flex shrink-0 items-center justify-between border-b border-gray-100 px-5 py-3">
+                    <h2 class="truncate text-sm font-medium text-gray-900">{{ $this->previewDocument->original_name }}</h2>
+                    <div class="flex shrink-0 items-center gap-4">
+                        <a href="{{ route('documents.download', $this->previewDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                        <button type="button" wire:click="closePreview" class="text-gray-400 hover:text-gray-600">
+                            <svg class="size-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="min-h-0 flex-1 overflow-auto bg-gray-100">
+                    @php $previewKind = $this->previewDocument->previewKind(); @endphp
+                    @if ($previewKind === 'image')
+                        <div class="flex h-full items-center justify-center p-4">
+                            <img src="{{ route('documents.preview', $this->previewDocument) }}" class="max-h-full max-w-full object-contain" alt="{{ $this->previewDocument->original_name }}">
+                        </div>
+                    @elseif ($previewKind === 'pdf' || $previewKind === 'text')
+                        <iframe src="{{ route('documents.preview', $this->previewDocument) }}" class="h-full w-full bg-white" title="{{ $this->previewDocument->original_name }}"></iframe>
+                    @elseif ($previewKind === 'docx')
+                        <div class="h-full overflow-auto bg-white p-6">
+                            <p class="mb-3 text-xs text-gray-400">Formatting isn't preserved &mdash; showing text content only.</p>
+                            <pre class="whitespace-pre-wrap break-words font-sans text-sm text-gray-800">{{ $this->previewDocument->previewText() ?? "Couldn't read this file's contents." }}</pre>
+                        </div>
+                    @else
+                        <div class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+                            <svg class="size-12 text-gray-300" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
+                            <p class="text-sm text-gray-500">Preview isn't available for this file type.</p>
+                        </div>
+                    @endif
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Comments Modal --}}
+    @if ($this->commentsDocument)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeComments">
+            <div class="flex max-h-[85vh] w-full max-w-md flex-col rounded-lg bg-white p-6 shadow-xl">
+                <div class="flex shrink-0 items-center gap-2">
+                    <svg class="size-5 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
+                    <h2 class="truncate text-lg font-medium text-gray-900">{{ $this->commentsDocument->original_name }}</h2>
+                </div>
+
+                <ul class="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto">
+                    @forelse ($this->documentComments as $comment)
+                        <li class="flex gap-2.5" wire:key="comment-{{ $comment->id }}">
+                            <div class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary-700 text-xs font-semibold text-white">
+                                {{ $comment->user?->initials() ?? '?' }}
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-2">
+                                    <p class="text-sm font-medium text-gray-900">{{ $comment->user->name ?? 'Deleted user' }}</p>
+                                    <p class="text-xs text-gray-400">{{ $comment->created_at->diffForHumans() }}</p>
+                                </div>
+                                <p class="mt-0.5 whitespace-pre-line break-words text-sm text-gray-700">{{ $comment->body }}</p>
+                                @if ($comment->user_id === auth()->id() || auth()->user()->isAdmin())
+                                    <button type="button" wire:click="deleteComment({{ $comment->id }})" wire:confirm="Delete this comment?" class="mt-0.5 text-xs font-medium text-gray-400 hover:text-red-600">
+                                        Delete
+                                    </button>
+                                @endif
+                            </div>
+                        </li>
+                    @empty
+                        <li class="py-6 text-center text-sm text-gray-500">No comments yet. Start the conversation below.</li>
+                    @endforelse
+                </ul>
+
+                <form wire:submit="addComment" class="mt-4 shrink-0 border-t border-gray-100 pt-4">
+                    <textarea wire:model="newCommentBody" rows="2" placeholder="Add a comment&hellip;" class="block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500"></textarea>
+                    <x-input-error class="mt-1" :messages="$errors->get('newCommentBody')" />
+                    <div class="mt-3 flex justify-end gap-3">
+                        <button type="button" wire:click="closeComments" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
+                        <x-primary-button>Comment</x-primary-button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- Tag Editor Modal --}}
+    @if ($this->tagEditorDocument)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeTagEditor">
+            <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+                <div class="flex items-center gap-2">
+                    <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M5.5 3A2.5 2.5 0 003 5.5v4.586a2.5 2.5 0 00.732 1.767l6.5 6.5a2.5 2.5 0 003.536 0l4.585-4.585a2.5 2.5 0 000-3.536l-6.5-6.5A2.5 2.5 0 0010.086 3H5.5zM6 8a1.5 1.5 0 100-3 1.5 1.5 0 000 3z" clip-rule="evenodd" /></svg>
+                    <h2 class="truncate text-lg font-medium text-gray-900">{{ $this->tagEditorDocument->original_name }}</h2>
+                </div>
+
+                <ul class="mt-4 flex flex-wrap gap-1.5">
+                    @forelse ($this->tagEditorDocument->tags as $tag)
+                        <li class="inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ring-1 ring-inset {{ $tagColorClasses[$tag->color] ?? $tagColorClasses['gray'] }}" wire:key="tag-editor-{{ $tag->id }}">
+                            {{ $tag->name }}
+                            <button type="button" wire:click="removeTag({{ $tag->id }})" class="text-current opacity-60 hover:opacity-100">
+                                <svg class="size-3" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                            </button>
+                        </li>
+                    @empty
+                        <li class="text-sm text-gray-500">No tags yet.</li>
+                    @endforelse
+                </ul>
+
+                <form wire:submit="addTag" class="mt-4 border-t border-gray-100 pt-4">
+                    <x-input-label for="newTagName" value="Add a tag" />
+                    <div class="mt-1 flex gap-2">
+                        <input
+                            wire:model="newTagName"
+                            id="newTagName"
+                            list="existing-tag-names"
+                            placeholder="e.g. Contract, Q3, Urgent"
+                            class="block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500"
+                        >
+                        <datalist id="existing-tag-names">
+                            @foreach ($this->allTags as $tag)
+                                <option value="{{ $tag->name }}"></option>
+                            @endforeach
+                        </datalist>
+                        <x-primary-button>Add</x-primary-button>
+                    </div>
+                    <x-input-error class="mt-1" :messages="$errors->get('newTagName')" />
+                </form>
+
+                <div class="mt-4 flex justify-end">
+                    <button type="button" wire:click="closeTagEditor" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Share Links Modal --}}
+    @if ($this->shareLinksModel)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeShareLinks" x-data="{ copiedId: null }">
+            <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
+                <div class="flex items-center gap-2">
+                    <svg class="size-5 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" /></svg>
+                    <h2 class="truncate text-lg font-medium text-gray-900">Share &ldquo;{{ $this->shareLinksModel->name ?? $this->shareLinksModel->original_name }}&rdquo;</h2>
+                </div>
+                <p class="mt-1 text-sm text-gray-500">Public links can be opened by anyone without signing in. Private links require signing in and are limited to people you choose.</p>
+
+                <ul class="mt-4 max-h-56 space-y-2 overflow-y-auto">
+                    @forelse ($this->shareLinksList as $link)
+                        <li class="rounded-md bg-gray-50 p-3 text-sm" wire:key="share-link-{{ $link->id }}">
+                            <div class="flex items-center justify-between gap-2">
+                                <code class="min-w-0 truncate text-xs text-gray-600">{{ route('share.show', $link->token) }}</code>
+                                <div class="flex shrink-0 items-center gap-2">
+                                    <button
+                                        type="button"
+                                        @click="copiedId = {{ $link->id }}; try { navigator.clipboard.writeText(@js(route('share.show', $link->token))) } catch (e) {} setTimeout(() => copiedId = null, 1200)"
+                                        class="text-xs font-medium text-primary-700 hover:text-primary-900"
+                                    >
+                                        <span x-show="copiedId !== {{ $link->id }}">Copy</span>
+                                        <span x-show="copiedId === {{ $link->id }}" x-cloak class="text-green-600">Copied!</span>
+                                    </button>
+                                    <button type="button" wire:click="revokeShareLink({{ $link->id }})" wire:confirm="Revoke this link? It will stop working immediately." class="text-xs font-medium text-red-600 hover:text-red-800">
+                                        Revoke
+                                    </button>
+                                </div>
+                            </div>
+                            <p class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-400">
+                                <span @class([
+                                    'inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset',
+                                    'bg-amber-50 text-amber-700 ring-amber-200' => $link->isPrivate(),
+                                    'bg-green-50 text-green-700 ring-green-200' => ! $link->isPrivate(),
+                                ])>
+                                    {{ $link->isPrivate() ? 'Private' : 'Public' }}
+                                </span>
+                                @if ($link->hasPassword())
+                                    <span>Password-protected</span>
+                                @endif
+                                @if ($link->expires_at)
+                                    <span>Expires {{ $link->expires_at->diffForHumans() }}</span>
+                                @endif
+                                <span>{{ $link->access_count }} {{ \Illuminate\Support\Str::plural('view', $link->access_count) }}</span>
+                            </p>
+                            @if ($link->isPrivate())
+                                <p class="mt-1 text-xs text-gray-500">
+                                    {{ $link->authorizedUsers->isNotEmpty() ? 'Shared with: '.$link->authorizedUsers->pluck('name')->join(', ') : 'Shared with no one yet — only you and admins can open it.' }}
+                                </p>
+                            @endif
+                        </li>
+                    @empty
+                        <li class="text-sm text-gray-500">No share links yet.</li>
+                    @endforelse
+                </ul>
+
+                <form wire:submit="createShareLink" class="mt-4 space-y-3 border-t border-gray-100 pt-4" x-data="{ visibility: @entangle('newShareVisibility') }">
+                    <div>
+                        <x-input-label value="Visibility" />
+                        <div class="mt-1 flex gap-4">
+                            <label class="flex items-center gap-1.5 text-sm text-gray-700">
+                                <input type="radio" wire:model="newShareVisibility" value="public" class="border-gray-300 text-primary-600 focus:ring-primary-500">
+                                Public
+                            </label>
+                            <label class="flex items-center gap-1.5 text-sm text-gray-700">
+                                <input type="radio" wire:model="newShareVisibility" value="private" class="border-gray-300 text-primary-600 focus:ring-primary-500">
+                                Private
+                            </label>
+                        </div>
+                    </div>
+
+                    <div x-show="visibility === 'private'" x-cloak>
+                        <x-input-label for="newShareAuthorizedUserIds" value="Who can open this link" />
+                        <select wire:model="newShareAuthorizedUserIds" id="newShareAuthorizedUserIds" multiple size="4" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                            @foreach ($this->allUsers as $user)
+                                <option value="{{ $user->id }}">{{ $user->name }} ({{ $user->email }})</option>
+                            @endforeach
+                        </select>
+                        <p class="mt-1 text-xs text-gray-500">They'll need to sign in with one of these accounts. You and admins can always open it.</p>
+                        <x-input-error :messages="$errors->get('newShareAuthorizedUserIds')" class="mt-1" />
+                    </div>
+
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                            <x-input-label for="newSharePassword" value="Password (optional)" />
+                            <x-text-input wire:model="newSharePassword" id="newSharePassword" type="text" class="mt-1 block w-full" placeholder="Leave blank for none" />
+                            <x-input-error :messages="$errors->get('newSharePassword')" class="mt-1" />
+                        </div>
+                        <div>
+                            <x-input-label for="newShareExpiresAt" value="Expires (optional)" />
+                            <input wire:model="newShareExpiresAt" id="newShareExpiresAt" type="datetime-local" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                            <x-input-error :messages="$errors->get('newShareExpiresAt')" class="mt-1" />
+                        </div>
+                    </div>
+                    <div class="flex justify-end gap-3">
+                        <button type="button" wire:click="closeShareLinks" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
+                        <x-primary-button>Create link</x-primary-button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    {{-- Read Receipts / Access History Modal --}}
+    @if ($this->accessHistoryDocument)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeAccessHistory">
+            <div class="flex max-h-[80vh] w-full max-w-md flex-col rounded-lg bg-white p-6 shadow-xl">
+                <div class="flex shrink-0 items-center gap-2">
+                    <svg class="size-5 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                    <h2 class="truncate text-lg font-medium text-gray-900">Read receipts &ndash; {{ $this->accessHistoryDocument->original_name }}</h2>
+                </div>
+                <p class="mt-1 shrink-0 text-sm text-gray-500">Who has viewed or downloaded this file.</p>
+
+                <ul class="mt-4 min-h-0 flex-1 space-y-3 overflow-y-auto">
+                    @forelse ($this->accessHistoryList as $access)
+                        <li class="flex items-center gap-2.5 text-sm" wire:key="access-{{ $access->id }}">
+                            <div class="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary-700 text-xs font-semibold text-white">
+                                {{ $access->user?->initials() ?? '?' }}
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <p class="text-gray-900">
+                                    <span class="font-medium">{{ $access->user->name ?? 'Deleted user' }}</span>
+                                    {{ strtolower($access->label()) }} this file
+                                </p>
+                                <p class="text-xs text-gray-400">{{ $access->created_at->diffForHumans() }}</p>
+                            </div>
+                        </li>
+                    @empty
+                        <li class="py-6 text-center text-sm text-gray-500">No one has viewed or downloaded this file yet.</li>
+                    @endforelse
+                </ul>
+
+                <div class="mt-4 flex shrink-0 justify-end border-t border-gray-100 pt-4">
+                    <button type="button" wire:click="closeAccessHistory" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    {{-- Move / Copy Modal --}}
+    @if ($showMoveModal || $showCopyModal)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeOrganizeModal">
+            <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+                <h2 class="text-lg font-medium text-gray-900">{{ $showMoveModal ? 'Move to' : 'Copy to' }}</h2>
+                <p class="mt-1 text-sm text-gray-500">Choose a destination folder, or leave unselected for Drive's root.</p>
+
+                <x-text-input wire:model.live.debounce.300ms="folderPickerSearch" placeholder="Search folders&hellip;" class="mt-4 block w-full" />
+
+                <ul class="mt-3 max-h-64 space-y-1 overflow-y-auto">
+                    <li>
+                        <button
+                            type="button"
+                            wire:click="$set('destinationFolderId', null)"
+                            @class([
+                                'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-gray-50',
+                                'bg-primary-50 text-primary-700' => $destinationFolderId === null,
+                                'text-gray-700' => $destinationFolderId !== null,
+                            ])
+                        >
+                            <svg class="size-4 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9.293 2.293a1 1 0 011.414 0l7 7A1 1 0 0117 11h-1v6a1 1 0 01-1 1h-3a1 1 0 01-1-1v-3h-2v3a1 1 0 01-1 1H5a1 1 0 01-1-1v-6H3a1 1 0 01-.707-1.707l7-7z" clip-rule="evenodd" /></svg>
+                            Drive (root)
+                        </button>
+                    </li>
+                    @forelse ($this->destinationFolders as $destination)
+                        <li>
+                            <button
+                                type="button"
+                                wire:click="$set('destinationFolderId', {{ $destination->id }})"
+                                @class([
+                                    'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-gray-50',
+                                    'bg-primary-50 text-primary-700' => $destinationFolderId === $destination->id,
+                                    'text-gray-700' => $destinationFolderId !== $destination->id,
+                                ])
+                            >
+                                <svg class="size-4 shrink-0 text-primary-500" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
+                                <span class="truncate">{{ $destination->name }}</span>
+                            </button>
+                        </li>
+                    @empty
+                        <li class="px-2 py-1.5 text-sm text-gray-500">No matching folders.</li>
+                    @endforelse
+                </ul>
+                <x-input-error :messages="$errors->get('destinationFolderId')" class="mt-2" />
+
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button" wire:click="closeOrganizeModal" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                    @if ($showMoveModal)
+                        <x-primary-button wire:click="confirmMove">Move here</x-primary-button>
+                    @else
+                        <x-primary-button wire:click="confirmCopy">Copy here</x-primary-button>
+                    @endif
+                </div>
+            </div>
+        </div>
+    @endif
+
+    <x-confirm-modal />
     </div>
     </div>

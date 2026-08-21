@@ -2,7 +2,12 @@
 
 namespace App\Livewire\Drive;
 
+use App\Models\ApprovalDelegation;
 use App\Models\Document;
+use App\Models\DocumentReview;
+use App\Models\Folder;
+use App\Models\User;
+use App\Notifications\DocumentReviewed;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
@@ -12,9 +17,34 @@ use Livewire\Component;
 #[Layout('layouts.app')]
 class Approvals extends Component
 {
+    public const AGING_HOURS = 48;
+
     public ?int $reviewingId = null;
 
     public string $rejectionReason = '';
+
+    /** @var array<int, int> */
+    public array $selected = [];
+
+    public bool $showBulkRejectModal = false;
+
+    public string $bulkRejectionReason = '';
+
+    public string $tab = 'pending';
+
+    public string $filterFolderId = '';
+
+    public string $filterUploaderId = '';
+
+    public string $filterDecision = '';
+
+    public string $sortDirection = 'asc';
+
+    public bool $showDelegateModal = false;
+
+    public string $delegateUserId = '';
+
+    public string $delegateExpiresAt = '';
 
     public function mount(): void
     {
@@ -22,19 +52,149 @@ class Approvals extends Component
     }
 
     #[Computed]
-    public function pending()
+    public function myDelegation(): ?ApprovalDelegation
+    {
+        return Auth::user()->activeDelegation();
+    }
+
+    #[Computed]
+    public function delegateCandidates()
+    {
+        return User::query()
+            ->where('id', '!=', Auth::id())
+            ->orderBy('name')
+            ->get();
+    }
+
+    public function openDelegateModal(): void
+    {
+        $this->showDelegateModal = true;
+        $this->delegateUserId = '';
+        $this->delegateExpiresAt = '';
+    }
+
+    public function closeDelegateModal(): void
+    {
+        $this->showDelegateModal = false;
+    }
+
+    public function setDelegate(): void
+    {
+        $data = $this->validate([
+            'delegateUserId' => ['required', 'integer', 'exists:users,id'],
+            'delegateExpiresAt' => ['nullable', 'date', 'after:now'],
+        ]);
+
+        if ((int) $data['delegateUserId'] === Auth::id()) {
+            $this->addError('delegateUserId', "You can't delegate to yourself.");
+
+            return;
+        }
+
+        ApprovalDelegation::updateOrCreate(
+            ['delegator_id' => Auth::id()],
+            ['delegate_id' => $data['delegateUserId'], 'expires_at' => $data['delegateExpiresAt'] ?: null]
+        );
+
+        $this->showDelegateModal = false;
+        unset($this->myDelegation, $this->pendingBase, $this->pending);
+    }
+
+    public function revokeDelegate(): void
+    {
+        ApprovalDelegation::where('delegator_id', Auth::id())->delete();
+
+        unset($this->myDelegation, $this->pendingBase, $this->pending);
+    }
+
+    public function switchTab(string $tab): void
+    {
+        $this->tab = in_array($tab, ['pending', 'history'], true) ? $tab : 'pending';
+        $this->filterFolderId = '';
+        $this->filterUploaderId = '';
+        $this->filterDecision = '';
+    }
+
+    /**
+     * All pending documents this user is eligible to review, before the folder/uploader
+     * filters are applied — the base set the filter dropdown options are drawn from.
+     */
+    #[Computed]
+    public function pendingBase()
     {
         $user = Auth::user();
 
         return Document::query()
             ->where('status', Document::STATUS_PENDING)
             ->with(['user', 'folder'])
-            ->oldest()
+            ->when($this->sortDirection === 'desc', fn ($query) => $query->latest(), fn ($query) => $query->oldest())
             ->get()
             ->filter(fn (Document $document) => $document->folder
                 ? $document->folder->userCanApprove($user)
                 : $user->canApprove())
             ->values();
+    }
+
+    #[Computed]
+    public function pending()
+    {
+        return $this->pendingBase
+            ->when($this->filterFolderId !== '', fn ($items) => $items->filter(
+                fn (Document $document) => (string) $document->folder_id === $this->filterFolderId
+            ))
+            ->when($this->filterUploaderId !== '', fn ($items) => $items->filter(
+                fn (Document $document) => (string) $document->user_id === $this->filterUploaderId
+            ))
+            ->values();
+    }
+
+    /**
+     * Pending documents this user can actually act on (excludes their own uploads,
+     * which are always visible in the queue but can't be self-approved).
+     */
+    #[Computed]
+    public function selectablePendingIds(): array
+    {
+        $user = Auth::user();
+
+        return $this->pending->where('user_id', '!=', $user->id)->pluck('id')->all();
+    }
+
+    /**
+     * Distinct folders/uploaders across the whole eligible queue (unaffected by the
+     * current filter selection), for the filter dropdowns.
+     */
+    #[Computed]
+    public function pendingFilterFolders()
+    {
+        return $this->pendingBase->pluck('folder')->filter()->unique('id')->sortBy('name')->values();
+    }
+
+    #[Computed]
+    public function pendingFilterUploaders()
+    {
+        return $this->pendingBase->pluck('user')->filter()->unique('id')->sortBy('name')->values();
+    }
+
+    public function toggleSelected(int $id): void
+    {
+        if (($index = array_search($id, $this->selected, true)) !== false) {
+            array_splice($this->selected, $index, 1);
+        } else {
+            $this->selected[] = $id;
+        }
+    }
+
+    public function toggleSelectAll(): void
+    {
+        $allIds = $this->selectablePendingIds;
+
+        $this->selected = count($this->selected) >= count($allIds) ? [] : $allIds;
+    }
+
+    public function clearSelection(): void
+    {
+        $this->selected = [];
     }
 
     public function approve(int $id): void
@@ -43,6 +203,27 @@ class Approvals extends Component
 
         Gate::authorize('review', $document);
 
+        $this->approveDocument($document);
+
+        unset($this->pending);
+    }
+
+    public function bulkApprove(): void
+    {
+        foreach ($this->selected as $id) {
+            $document = Document::find($id);
+
+            if ($document && Gate::allows('review', $document)) {
+                $this->approveDocument($document);
+            }
+        }
+
+        $this->selected = [];
+        unset($this->pending);
+    }
+
+    protected function approveDocument(Document $document): void
+    {
         $document->update([
             'status' => Document::STATUS_APPROVED,
             'approved_by' => Auth::id(),
@@ -50,7 +231,9 @@ class Approvals extends Component
             'rejection_reason' => null,
         ]);
 
-        unset($this->pending);
+        $this->logReview($document, DocumentReview::DECISION_APPROVED, null);
+
+        $document->user->notify(new DocumentReviewed($document->fresh()));
     }
 
     public function startReject(int $id): void
@@ -75,16 +258,144 @@ class Approvals extends Component
             'rejectionReason' => ['required', 'string', 'max:1000'],
         ]);
 
-        $document->update([
-            'status' => Document::STATUS_REJECTED,
-            'approved_by' => Auth::id(),
-            'approved_at' => now(),
-            'rejection_reason' => $this->rejectionReason,
-        ]);
+        $this->rejectDocument($document, $this->rejectionReason);
 
         $this->reviewingId = null;
         $this->rejectionReason = '';
         unset($this->pending);
+    }
+
+    public function startBulkReject(): void
+    {
+        $this->showBulkRejectModal = true;
+        $this->bulkRejectionReason = '';
+    }
+
+    public function cancelBulkReject(): void
+    {
+        $this->showBulkRejectModal = false;
+        $this->bulkRejectionReason = '';
+    }
+
+    public function bulkReject(): void
+    {
+        $this->validate([
+            'bulkRejectionReason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        foreach ($this->selected as $id) {
+            $document = Document::find($id);
+
+            if ($document && Gate::allows('review', $document)) {
+                $this->rejectDocument($document, $this->bulkRejectionReason);
+            }
+        }
+
+        $this->selected = [];
+        $this->showBulkRejectModal = false;
+        $this->bulkRejectionReason = '';
+        unset($this->pending);
+    }
+
+    protected function rejectDocument(Document $document, string $reason): void
+    {
+        $document->update([
+            'status' => Document::STATUS_REJECTED,
+            'approved_by' => Auth::id(),
+            'approved_at' => now(),
+            'rejection_reason' => $reason,
+        ]);
+
+        $this->logReview($document, DocumentReview::DECISION_REJECTED, $reason);
+
+        $document->user->notify(new DocumentReviewed($document->fresh()));
+    }
+
+    protected function logReview(Document $document, string $decision, ?string $reason): void
+    {
+        DocumentReview::create([
+            'document_id' => $document->id,
+            'document_name' => $document->original_name,
+            'folder_id' => $document->folder_id,
+            'uploaded_by' => $document->user_id,
+            'decision' => $decision,
+            'reason' => $reason,
+            'reviewer_id' => Auth::id(),
+        ]);
+    }
+
+    /**
+     * The most recent review decisions this user is eligible to see, before the
+     * folder/uploader/decision filters are applied.
+     */
+    #[Computed]
+    public function historyBase()
+    {
+        $user = Auth::user();
+
+        return DocumentReview::query()
+            ->with(['folder', 'uploader', 'reviewer'])
+            ->latest()
+            ->limit(200)
+            ->get()
+            ->filter(function (DocumentReview $review) use ($user) {
+                $folder = $review->folder_id ? Folder::find($review->folder_id) : null;
+
+                return $folder ? $folder->userCanApprove($user) : $user->canApprove();
+            })
+            ->values();
+    }
+
+    #[Computed]
+    public function history()
+    {
+        return $this->historyBase
+            ->when($this->filterFolderId !== '', fn ($items) => $items->filter(
+                fn (DocumentReview $review) => (string) $review->folder_id === $this->filterFolderId
+            ))
+            ->when($this->filterUploaderId !== '', fn ($items) => $items->filter(
+                fn (DocumentReview $review) => (string) $review->uploaded_by === $this->filterUploaderId
+            ))
+            ->when($this->filterDecision !== '', fn ($items) => $items->filter(
+                fn (DocumentReview $review) => $review->decision === $this->filterDecision
+            ))
+            ->values();
+    }
+
+    #[Computed]
+    public function historyFilterFolders()
+    {
+        return $this->historyBase->pluck('folder')->filter()->unique('id')->sortBy('name')->values();
+    }
+
+    #[Computed]
+    public function historyFilterUploaders()
+    {
+        return $this->historyBase->pluck('uploader')->filter()->unique('id')->sortBy('name')->values();
+    }
+
+    public function exportHistoryCsv(): \Symfony\Component\HttpFoundation\StreamedResponse
+    {
+        $history = $this->history;
+
+        return response()->streamDownload(function () use ($history) {
+            $handle = fopen('php://output', 'w');
+            fputcsv($handle, ['File', 'Decision', 'Location', 'Uploader', 'Reviewer', 'Reason', 'When']);
+
+            foreach ($history as $review) {
+                fputcsv($handle, [
+                    $review->document_name,
+                    ucfirst($review->decision),
+                    $review->folder->name ?? 'Drive root',
+                    $review->uploader->name ?? 'Deleted user',
+                    $review->reviewer->name ?? 'Deleted user',
+                    $review->reason ?? '',
+                    $review->created_at->toDateTimeString(),
+                ]);
+            }
+
+            fclose($handle);
+        }, 'approval-history-'.now()->format('Y-m-d').'.csv', ['Content-Type' => 'text/csv']);
     }
 
     public function render()

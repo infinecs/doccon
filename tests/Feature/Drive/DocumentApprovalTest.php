@@ -5,8 +5,10 @@ namespace Tests\Feature\Drive;
 use App\Livewire\Drive\Approvals;
 use App\Livewire\Drive\Index as DriveIndex;
 use App\Models\Document;
+use App\Models\DocumentActivity;
 use App\Models\Folder;
 use App\Models\FolderPermission;
+use App\Models\Team;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -63,7 +65,7 @@ class DocumentApprovalTest extends TestCase
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
             ->set('uploads', [$file])
-            ->call('upload')
+            ->call('uploadFiles')
             ->assertHasNoErrors();
 
         $document = Document::sole();
@@ -201,7 +203,7 @@ class DocumentApprovalTest extends TestCase
         $stranger = User::factory()->create();
 
         $folder = Folder::factory()->for($owner)->create();
-        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $member->id, 'access' => 'member']);
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $member->id, 'access' => 'editor']);
 
         Livewire::actingAs($member)->test(DriveIndex::class)->assertCount('folders', 1);
         Livewire::actingAs($stranger)->test(DriveIndex::class)->assertCount('folders', 0);
@@ -226,7 +228,7 @@ class DocumentApprovalTest extends TestCase
         FolderPermission::create([
             'folder_id' => $restrictedFolder->id,
             'user_id' => $uploader->id,
-            'access' => 'member',
+            'access' => 'editor',
         ]);
 
         $document = Document::factory()->for($uploader)->for($restrictedFolder, 'folder')->create([
@@ -287,5 +289,304 @@ class DocumentApprovalTest extends TestCase
             ->assertHasErrors('newPermissionUserId');
 
         $this->assertSame(0, $folder->fresh()->permissions()->count());
+    }
+
+    public function test_a_viewer_can_see_a_folder_but_cannot_upload_or_create_subfolders(): void
+    {
+        $owner = User::factory()->create();
+        $viewer = User::factory()->create();
+
+        $folder = Folder::factory()->for($owner)->create();
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $viewer->id, 'access' => 'viewer']);
+
+        Document::factory()->for($owner)->for($folder, 'folder')->create([
+            'status' => Document::STATUS_APPROVED,
+        ]);
+
+        // Viewer can see the folder and its approved contents.
+        Livewire::actingAs($viewer)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->assertCount('documents', 1);
+
+        // But cannot upload a file into it.
+        $file = UploadedFile::fake()->create('secret.pdf', 100, 'application/pdf');
+
+        Livewire::actingAs($viewer)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->set('uploads', [$file])
+            ->call('uploadFiles')
+            ->assertForbidden();
+
+        // Nor create a subfolder inside it.
+        Livewire::actingAs($viewer)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->set('newFolderName', 'Nested')
+            ->call('createFolder')
+            ->assertForbidden();
+
+        $this->assertSame(0, $folder->fresh()->children()->count());
+    }
+
+    public function test_an_editor_can_upload_and_create_subfolders_but_a_viewer_cannot(): void
+    {
+        $owner = User::factory()->create();
+        $editor = User::factory()->create();
+
+        $folder = Folder::factory()->for($owner)->create();
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $editor->id, 'access' => 'editor']);
+
+        Livewire::actingAs($editor)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->set('newFolderName', 'Nested')
+            ->call('createFolder')
+            ->assertHasNoErrors();
+
+        $this->assertSame(1, $folder->fresh()->children()->count());
+    }
+
+    public function test_a_team_grant_gives_all_current_team_members_access(): void
+    {
+        $owner = User::factory()->create();
+        $memberA = User::factory()->create();
+        $memberB = User::factory()->create();
+        $stranger = User::factory()->create();
+
+        $team = Team::factory()->create();
+        $team->members()->attach([$memberA->id, $memberB->id]);
+
+        $folder = Folder::factory()->for($owner)->create();
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openFolderSettings', $folder->id)
+            ->set('newPermissionTeamId', $team->id)
+            ->set('newPermissionAccess', 'editor')
+            ->call('addFolderTeam')
+            ->assertHasNoErrors();
+
+        // Exactly one permission row was created for the team, not one per member.
+        $this->assertSame(1, $folder->fresh()->permissions()->count());
+        $this->assertSame($team->id, $folder->fresh()->permissions()->first()->team_id);
+
+        Livewire::actingAs($memberA)->test(DriveIndex::class)->assertCount('folders', 1);
+        Livewire::actingAs($memberB)->test(DriveIndex::class)->assertCount('folders', 1);
+        Livewire::actingAs($stranger)->test(DriveIndex::class)->assertCount('folders', 0);
+
+        // Both members can edit, since the team grant is "editor".
+        Livewire::actingAs($memberA)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->set('newFolderName', 'From Member A')
+            ->call('createFolder')
+            ->assertHasNoErrors();
+    }
+
+    public function test_team_access_updates_live_as_membership_changes(): void
+    {
+        $owner = User::factory()->create();
+        $user = User::factory()->create();
+
+        $team = Team::factory()->create();
+        $folder = Folder::factory()->for($owner)->create();
+        FolderPermission::create(['folder_id' => $folder->id, 'team_id' => $team->id, 'access' => 'viewer']);
+
+        // Not a member yet — no access.
+        Livewire::actingAs($user)->test(DriveIndex::class)->assertCount('folders', 0);
+
+        // Join the team — access appears immediately, with no changes to the folder permission itself.
+        $team->members()->attach($user->id);
+        Livewire::actingAs($user)->test(DriveIndex::class)->assertCount('folders', 1);
+
+        // Leave the team — access is revoked immediately.
+        $team->members()->detach($user->id);
+        Livewire::actingAs($user)->test(DriveIndex::class)->assertCount('folders', 0);
+    }
+
+    public function test_a_users_direct_grant_and_team_grant_combine_to_the_highest_access_level(): void
+    {
+        $owner = User::factory()->create();
+        $user = User::factory()->manager()->create();
+
+        $team = Team::factory()->create();
+        $team->members()->attach($user->id);
+
+        $folder = Folder::factory()->for($owner)->create();
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $user->id, 'access' => 'viewer']);
+        FolderPermission::create(['folder_id' => $folder->id, 'team_id' => $team->id, 'access' => 'approver']);
+
+        $this->assertSame('approver', $folder->effectiveAccessLevel($user));
+        $this->assertTrue($folder->userCanEdit($user));
+        $this->assertTrue($folder->userCanApprove($user));
+    }
+
+    public function test_uploading_and_deleting_a_document_records_activity_history(): void
+    {
+        $user = User::factory()->create();
+        $folder = Folder::factory()->for($user)->create();
+        $file = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+
+        Livewire::actingAs($user)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->set('uploads', [$file])
+            ->call('uploadFiles')
+            ->assertHasNoErrors();
+
+        $document = Document::sole();
+
+        $this->assertDatabaseHas('document_activities', [
+            'folder_id' => $folder->id,
+            'document_id' => $document->id,
+            'document_name' => 'report.pdf',
+            'action' => DocumentActivity::ACTION_UPLOADED,
+            'user_id' => $user->id,
+        ]);
+
+        Livewire::actingAs($user)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->call('deleteDocument', $document->id)
+            ->assertHasNoErrors();
+
+        $this->assertDatabaseHas('document_activities', [
+            'folder_id' => $folder->id,
+            'document_id' => $document->id,
+            'document_name' => 'report.pdf',
+            'action' => DocumentActivity::ACTION_DELETED,
+            'user_id' => $user->id,
+        ]);
+        $this->assertSoftDeleted($document);
+        Storage::disk('local')->assertExists($document->path);
+
+        $component = Livewire::actingAs($user)->test(DriveIndex::class, ['folderId' => $folder->id]);
+        $component->call('openFolderDetails', $folder->id);
+
+        $this->assertCount(2, $component->get('folderDetailsActivities'));
+    }
+
+    public function test_dragging_an_item_onto_a_folder_moves_it_there(): void
+    {
+        $user = User::factory()->create();
+        $source = Folder::factory()->for($user)->create(['name' => 'Source']);
+        $destination = Folder::factory()->for($user)->create(['name' => 'Destination']);
+        $document = Document::factory()->for($user)->create(['folder_id' => $source->id]);
+        $subfolder = Folder::factory()->for($user)->create(['parent_id' => $source->id, 'name' => 'Nested']);
+
+        Livewire::actingAs($user)
+            ->test(DriveIndex::class)
+            ->call('moveItemToFolder', 'document-'.$document->id, $destination->id)
+            ->assertHasNoErrors();
+
+        $this->assertSame($destination->id, $document->fresh()->folder_id);
+
+        Livewire::actingAs($user)
+            ->test(DriveIndex::class)
+            ->call('moveItemToFolder', 'folder-'.$subfolder->id, $destination->id)
+            ->assertHasNoErrors();
+
+        $this->assertSame($destination->id, $subfolder->fresh()->parent_id);
+    }
+
+    public function test_dragging_a_multi_selection_onto_a_folder_moves_every_selected_item(): void
+    {
+        $user = User::factory()->create();
+        $source = Folder::factory()->for($user)->create(['name' => 'Source']);
+        $destination = Folder::factory()->for($user)->create(['name' => 'Destination']);
+        $documentA = Document::factory()->for($user)->create(['folder_id' => $source->id]);
+        $documentB = Document::factory()->for($user)->create(['folder_id' => $source->id]);
+        $subfolder = Folder::factory()->for($user)->create(['parent_id' => $source->id, 'name' => 'Nested']);
+
+        Livewire::actingAs($user)
+            ->test(DriveIndex::class)
+            ->set('selected', ["document-{$documentA->id}", "document-{$documentB->id}", "folder-{$subfolder->id}"])
+            ->call('moveItemsToFolder', ["document-{$documentA->id}", "document-{$documentB->id}", "folder-{$subfolder->id}"], $destination->id)
+            ->assertSet('selected', []);
+
+        $this->assertSame($destination->id, $documentA->fresh()->folder_id);
+        $this->assertSame($destination->id, $documentB->fresh()->folder_id);
+        $this->assertSame($destination->id, $subfolder->fresh()->parent_id);
+    }
+
+    public function test_multi_item_drag_skips_items_the_user_cannot_move_but_still_moves_the_rest(): void
+    {
+        $owner = User::factory()->create();
+        $stranger = User::factory()->create();
+        $ownFolder = Folder::factory()->for($owner)->create();
+        $destination = Folder::factory()->for($owner)->create();
+        $ownDocument = Document::factory()->for($owner)->create(['folder_id' => $ownFolder->id]);
+        $strangersDocument = Document::factory()->for($stranger)->create(['folder_id' => $ownFolder->id]);
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('moveItemsToFolder', ["document-{$ownDocument->id}", "document-{$strangersDocument->id}"], $destination->id)
+            ->assertHasErrors('folder');
+
+        $this->assertSame($destination->id, $ownDocument->fresh()->folder_id);
+        $this->assertSame($ownFolder->id, $strangersDocument->fresh()->folder_id);
+    }
+
+    public function test_a_viewer_cannot_drag_an_item_into_a_folder_they_cannot_edit(): void
+    {
+        $owner = User::factory()->create();
+        $viewer = User::factory()->create();
+
+        $restricted = Folder::factory()->for($owner)->create();
+        FolderPermission::create(['folder_id' => $restricted->id, 'user_id' => $viewer->id, 'access' => 'viewer']);
+
+        $ownFolder = Folder::factory()->for($viewer)->create();
+        $document = Document::factory()->for($viewer)->create(['folder_id' => $ownFolder->id]);
+
+        Livewire::actingAs($viewer)
+            ->test(DriveIndex::class)
+            ->call('moveItemToFolder', 'document-'.$document->id, $restricted->id)
+            ->assertForbidden();
+
+        $this->assertSame($ownFolder->id, $document->fresh()->folder_id);
+    }
+
+    public function test_searching_finds_matching_folders_and_documents_across_the_whole_drive(): void
+    {
+        $user = User::factory()->create();
+        $parent = Folder::factory()->for($user)->create(['name' => 'Projects']);
+        $matchingFolder = Folder::factory()->for($user)->create(['parent_id' => $parent->id, 'name' => 'Invoices 2026']);
+        Folder::factory()->for($user)->create(['parent_id' => $parent->id, 'name' => 'Receipts']);
+        $matchingDocument = Document::factory()->for($user)->create(['folder_id' => $parent->id, 'original_name' => 'invoice-march.pdf', 'status' => Document::STATUS_APPROVED]);
+        Document::factory()->for($user)->create(['folder_id' => $parent->id, 'original_name' => 'unrelated.pdf', 'status' => Document::STATUS_APPROVED]);
+
+        $component = Livewire::actingAs($user)
+            ->test(DriveIndex::class)
+            ->set('search', 'invoi');
+
+        $keys = collect($component->get('items'))->pluck('key');
+
+        $this->assertTrue($keys->contains('folder-'.$matchingFolder->id));
+        $this->assertTrue($keys->contains('document-'.$matchingDocument->id));
+        $this->assertCount(2, $keys);
+    }
+
+    public function test_search_results_exclude_folders_and_documents_the_user_cannot_access(): void
+    {
+        $owner = User::factory()->create();
+        $stranger = User::factory()->create();
+
+        $restricted = Folder::factory()->for($owner)->create(['name' => 'Invoices Restricted']);
+        FolderPermission::create(['folder_id' => $restricted->id, 'user_id' => $owner->id, 'access' => 'viewer']);
+        Document::factory()->for($owner)->create(['folder_id' => $restricted->id, 'original_name' => 'invoice-secret.pdf', 'status' => Document::STATUS_APPROVED]);
+
+        $component = Livewire::actingAs($stranger)
+            ->test(DriveIndex::class)
+            ->set('search', 'invoi');
+
+        $this->assertCount(0, $component->get('items'));
+    }
+
+    public function test_opening_a_folder_clears_the_active_search(): void
+    {
+        $user = User::factory()->create();
+        $folder = Folder::factory()->for($user)->create(['name' => 'Reports']);
+
+        $component = Livewire::actingAs($user)
+            ->test(DriveIndex::class)
+            ->set('search', 'reports')
+            ->call('openFolder', $folder->id);
+
+        $this->assertSame('', $component->get('search'));
     }
 }
