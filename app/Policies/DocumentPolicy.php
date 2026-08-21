@@ -50,4 +50,44 @@ class DocumentPolicy
             ? $document->folder->userCanApprove($user)
             : $user->canApprove();
     }
+
+    /**
+     * Determine whether the user can favorite/pin the document for themselves.
+     */
+    public function flag(User $user, Document $document): bool
+    {
+        return $this->view($user, $document);
+    }
+
+    /**
+     * Determine whether the user can comment on the document.
+     */
+    public function comment(User $user, Document $document): bool
+    {
+        return $this->view($user, $document);
+    }
+
+    /**
+     * Determine whether the user can add or remove tags on the document.
+     */
+    public function tag(User $user, Document $document): bool
+    {
+        return $this->view($user, $document);
+    }
+
+    /**
+     * Determine whether the user can move, copy, or duplicate the document.
+     */
+    public function organize(User $user, Document $document): bool
+    {
+        return $document->user_id === $user->id || $user->isAdmin();
+    }
+
+    /**
+     * Determine whether the user can create or revoke public share links for the document.
+     */
+    public function share(User $user, Document $document): bool
+    {
+        return $document->user_id === $user->id || $user->isAdmin();
+    }
 }

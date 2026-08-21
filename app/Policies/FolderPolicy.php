@@ -16,7 +16,7 @@ class FolderPolicy
     }
 
     /**
-     * Determine whether the user can manage the folder's approvers/members.
+     * Determine whether the user can manage the folder's access list.
      */
     public function manage(User $user, Folder $folder): bool
     {
@@ -24,9 +24,49 @@ class FolderPolicy
     }
 
     /**
+     * Determine whether the user can create subfolders or upload files into the folder.
+     */
+    public function contribute(User $user, Folder $folder): bool
+    {
+        return $folder->userCanEdit($user);
+    }
+
+    /**
      * Determine whether the user can delete the folder.
      */
     public function delete(User $user, Folder $folder): bool
+    {
+        return $user->isAdmin() || $user->id === $folder->user_id;
+    }
+
+    /**
+     * Determine whether the user can download a zip of the folder's contents.
+     */
+    public function download(User $user, Folder $folder): bool
+    {
+        return $folder->userHasAccess($user);
+    }
+
+    /**
+     * Determine whether the user can favorite/pin the folder for themselves.
+     */
+    public function flag(User $user, Folder $folder): bool
+    {
+        return $folder->userHasAccess($user);
+    }
+
+    /**
+     * Determine whether the user can create or revoke public share links for the folder.
+     */
+    public function share(User $user, Folder $folder): bool
+    {
+        return $user->isAdmin() || $user->id === $folder->user_id;
+    }
+
+    /**
+     * Determine whether the user can move, duplicate, or recolor the folder.
+     */
+    public function organize(User $user, Folder $folder): bool
     {
         return $user->isAdmin() || $user->id === $folder->user_id;
     }

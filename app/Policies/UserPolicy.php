@@ -52,6 +52,15 @@ class UserPolicy
     }
 
     /**
+     * Determine whether the user can suspend or reactivate the target user.
+     * Same rules as editing: not yourself, and never a superadmin unless you are one.
+     */
+    public function suspend(User $user, User $target): bool
+    {
+        return $this->update($user, $target);
+    }
+
+    /**
      * Determine whether the user can grant the given role to someone.
      * Only a superadmin can grant the superadmin role.
      */

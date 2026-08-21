@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 
 class User extends Authenticatable
 {
@@ -48,6 +50,14 @@ class User extends Authenticatable
         'email',
         'password',
         'role',
+        'avatar',
+        'job_title',
+        'department',
+        'phone',
+        'notify_email_pending_approval',
+        'notify_email_document_reviewed',
+        'notify_email_folder_access_granted',
+        'notify_email_document_commented',
     ];
 
     /**
@@ -58,6 +68,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
     ];
 
     /**
@@ -70,6 +82,15 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'last_login_at' => 'datetime',
+            'notify_email_pending_approval' => 'boolean',
+            'notify_email_document_reviewed' => 'boolean',
+            'notify_email_folder_access_granted' => 'boolean',
+            'notify_email_document_commented' => 'boolean',
+            'two_factor_secret' => 'encrypted',
+            'two_factor_recovery_codes' => 'encrypted:array',
+            'two_factor_confirmed_at' => 'datetime',
+            'suspended_at' => 'datetime',
         ];
     }
 
@@ -120,14 +141,86 @@ class User extends Authenticatable
 
     /**
      * Whether this user can approve or reject pending document uploads
-     * that have no folder-specific approvers configured.
+     * that have no folder-specific approvers configured. Includes anyone who
+     * has temporarily delegated their approval authority to this user.
      */
     public function canApprove(): bool
     {
-        return $this->isManager();
+        return $this->isManager() || $this->activeDelegators()->contains(fn (User $delegator) => $delegator->isManager());
     }
 
-    public static function roleLabel(string $role): string
+    /**
+     * Users who have temporarily delegated their approval authority to this
+     * user (e.g. while on leave). Only one level of delegation is honored —
+     * a delegate's own delegators are not chained in.
+     *
+     * @return Collection<int, User>
+     */
+    public function activeDelegators(): Collection
+    {
+        return ApprovalDelegation::where('delegate_id', $this->id)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->with('delegator')
+            ->get()
+            ->pluck('delegator')
+            ->filter()
+            ->values();
+    }
+
+    /**
+     * This user's own active outgoing delegation, if any.
+     */
+    public function activeDelegation(): ?ApprovalDelegation
+    {
+        return ApprovalDelegation::where('delegator_id', $this->id)
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->first();
+    }
+
+    public function isSuspended(): bool
+    {
+        return $this->suspended_at !== null;
+    }
+
+    public function initials(): string
+    {
+        $words = preg_split('/\s+/', trim($this->name)) ?: [];
+        $initials = array_map(fn ($word) => mb_strtoupper(mb_substr($word, 0, 1)), array_slice($words, 0, 2));
+
+        return implode('', $initials) ?: '?';
+    }
+
+    public function avatarUrl(): ?string
+    {
+        return $this->avatar ? Storage::disk('public')->url($this->avatar) : null;
+    }
+
+    public function hasEnabledTwoFactorAuthentication(): bool
+    {
+        return $this->two_factor_secret !== null && $this->two_factor_confirmed_at !== null;
+    }
+
+    /**
+     * Consume one recovery code, invalidating it for future use. Returns whether the
+     * given code matched (case-insensitive, since users often retype these by hand).
+     */
+    public function consumeTwoFactorRecoveryCode(string $code): bool
+    {
+        $codes = $this->two_factor_recovery_codes ?? [];
+        $normalized = strtoupper(trim($code));
+        $index = array_search($normalized, $codes, true);
+
+        if ($index === false) {
+            return false;
+        }
+
+        unset($codes[$index]);
+        $this->forceFill(['two_factor_recovery_codes' => array_values($codes)])->save();
+
+        return true;
+    }
+
+    public static function roleLabel(?string $role): string
     {
         return match ($role) {
             self::ROLE_SUPERADMIN => 'Super Admin',

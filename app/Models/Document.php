@@ -5,10 +5,16 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use ZipArchive;
 
 class Document extends Model
 {
-    use HasFactory;
+    use HasFactory, SoftDeletes;
 
     public const STATUS_PENDING = 'pending';
 
@@ -16,17 +22,29 @@ class Document extends Model
 
     public const STATUS_REJECTED = 'rejected';
 
+    public const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+    /**
+     * File extensions treated as plain text when the mime type alone isn't a clear
+     * "text/*" match (browsers and OSes report these inconsistently).
+     */
+    protected const TEXT_EXTENSIONS = ['txt', 'log', 'csv', 'md', 'json', 'xml', 'yaml', 'yml'];
+
     protected $fillable = [
         'folder_id',
         'user_id',
         'original_name',
         'path',
         'mime_type',
+        'content',
+        'content_hash',
         'size',
         'status',
         'approved_by',
         'approved_at',
         'rejection_reason',
+        'deleted_by',
+        'current_version',
     ];
 
     protected function casts(): array
@@ -52,6 +70,41 @@ class Document extends Model
         return $this->belongsTo(User::class, 'approved_by');
     }
 
+    public function deletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'deleted_by');
+    }
+
+    public function flags(): HasMany
+    {
+        return $this->hasMany(DocumentFlag::class);
+    }
+
+    public function comments(): HasMany
+    {
+        return $this->hasMany(DocumentComment::class)->oldest();
+    }
+
+    public function versions(): HasMany
+    {
+        return $this->hasMany(DocumentVersion::class)->orderByDesc('version_number');
+    }
+
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(Tag::class)->withTimestamps();
+    }
+
+    public function shareLinks(): HasMany
+    {
+        return $this->hasMany(ShareLink::class)->latest();
+    }
+
+    public function accesses(): HasMany
+    {
+        return $this->hasMany(DocumentAccess::class)->latest();
+    }
+
     public function isPending(): bool
     {
         return $this->status === self::STATUS_PENDING;
@@ -65,5 +118,98 @@ class Document extends Model
     public function isRejected(): bool
     {
         return $this->status === self::STATUS_REJECTED;
+    }
+
+    /**
+     * Which kind of inline preview this document supports: 'image', 'pdf', and 'text'
+     * stream straight to the browser; 'docx' is rendered from server-extracted text
+     * since browsers have no native Word viewer. Null means no preview is available.
+     */
+    public function previewKind(): ?string
+    {
+        $mime = $this->mime_type ?? '';
+        $extension = Str::lower(pathinfo($this->original_name, PATHINFO_EXTENSION));
+
+        return match (true) {
+            str_starts_with($mime, 'image/') => 'image',
+            $mime === 'application/pdf' => 'pdf',
+            $mime === self::MIME_DOCX, $extension === 'docx' => 'docx',
+            str_starts_with($mime, 'text/'), in_array($extension, self::TEXT_EXTENSIONS, true) => 'text',
+            default => null,
+        };
+    }
+
+    public function isPreviewable(): bool
+    {
+        return $this->previewKind() !== null;
+    }
+
+    /**
+     * Server-extracted plain text for kinds the browser can't render directly.
+     * Formatting is not preserved for docx — this is a text-only extraction.
+     */
+    public function previewText(): ?string
+    {
+        return match ($this->previewKind()) {
+            'text' => $this->readTextPreview(),
+            'docx' => $this->extractDocxText(),
+            default => null,
+        };
+    }
+
+    /**
+     * Plain text extracted for full-text search indexing (text/docx only — extracting
+     * from images or PDFs isn't supported). Call after the file on disk is written.
+     */
+    public function extractSearchableContent(): ?string
+    {
+        return match ($this->previewKind()) {
+            'text', 'docx' => $this->previewText(),
+            default => null,
+        };
+    }
+
+    protected function readTextPreview(): ?string
+    {
+        if (! Storage::disk('local')->exists($this->path)) {
+            return null;
+        }
+
+        return Str::limit(Storage::disk('local')->get($this->path), 200000, "\n\n… (truncated — download the file to see the rest)");
+    }
+
+    protected function extractDocxText(): ?string
+    {
+        if (! Storage::disk('local')->exists($this->path)) {
+            return null;
+        }
+
+        $zip = new ZipArchive;
+
+        if ($zip->open(Storage::disk('local')->path($this->path)) !== true) {
+            return null;
+        }
+
+        $xml = $zip->getFromName('word/document.xml');
+        $zip->close();
+
+        if ($xml === false) {
+            return null;
+        }
+
+        $xml = str_replace(['</w:p>', '<w:br/>', '<w:tab/>'], ["</w:p>\n", "\n", "\t"], $xml);
+        $text = html_entity_decode(strip_tags($xml), ENT_QUOTES | ENT_XML1);
+
+        return Str::limit(trim($text), 200000, "\n\n… (truncated — download the file to see the rest)");
+    }
+
+    /**
+     * Remove this document's current file and every archived version's file from disk.
+     * Call before forceDelete() — the version rows cascade-delete at the DB level, but
+     * that cascade doesn't touch storage, so their files must be cleaned up here first.
+     */
+    public function purgeStorage(): void
+    {
+        Storage::disk('local')->delete([$this->path, ...$this->versions()->pluck('path')]);
     }
 }

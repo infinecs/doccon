@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Team extends Model
 {
@@ -13,6 +14,7 @@ class Team extends Model
 
     protected $fillable = [
         'name',
+        'description',
         'created_by',
     ];
 
@@ -24,5 +26,15 @@ class Team extends Model
     public function members(): BelongsToMany
     {
         return $this->belongsToMany(User::class)->orderBy('name');
+    }
+
+    public function folderPermissions(): HasMany
+    {
+        return $this->hasMany(FolderPermission::class);
+    }
+
+    public function isOwnedBy(User $user): bool
+    {
+        return $this->created_by !== null && $this->created_by === $user->id;
     }
 }
