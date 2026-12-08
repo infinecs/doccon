@@ -94,6 +94,16 @@ class DocumentPolicy
     }
 
     /**
+     * Determine whether the user can duplicate the document in place, which adds a
+     * file to the folder it's in.
+     */
+    public function duplicate(User $user, Document $document): bool
+    {
+        return $this->organize($user, $document)
+            && (! $document->folder || $document->folder->userCanEdit($user));
+    }
+
+    /**
      * Determine whether the user can create or revoke public share links for the document.
      */
     public function share(User $user, Document $document): bool

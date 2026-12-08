@@ -29,6 +29,7 @@ use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
+use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
 use ZipArchive;
 
@@ -42,7 +43,7 @@ class Index extends Component
     #[Url(as: 'folder')]
     public ?int $folderId = null;
 
-    /** @var array<int, \Livewire\Features\SupportFileUploads\TemporaryUploadedFile> */
+    /** @var array<int, TemporaryUploadedFile> */
     public array $uploads = [];
 
     public bool $showNewFolderModal = false;
@@ -59,7 +60,7 @@ class Index extends Component
 
     public ?int $newVersionDocumentId = null;
 
-    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
+    /** @var TemporaryUploadedFile|null */
     public $newVersionFile = null;
 
     public ?int $previewDocumentId = null;
@@ -892,7 +893,7 @@ class Index extends Component
             ->when($this->folderPickerSearch !== '', fn ($query) => $query->where('name', 'like', '%'.$this->folderPickerSearch.'%'))
             ->orderBy('name')
             ->get()
-            ->filter(fn (Folder $folder) => $folder->userHasAccess($user) && ! in_array($folder->id, $excludeIds, true))
+            ->filter(fn (Folder $folder) => $folder->userCanEdit($user) && ! in_array($folder->id, $excludeIds, true))
             ->values();
     }
 
@@ -1021,10 +1022,22 @@ class Index extends Component
         return true;
     }
 
+    /**
+     * Putting something into a folder needs edit access to it, however it gets there.
+     * Drive's root is open to everyone.
+     */
+    protected function authorizeDestination(?int $folderId): void
+    {
+        if ($folderId !== null) {
+            Gate::authorize('contribute', Folder::findOrFail($folderId));
+        }
+    }
+
     public function confirmMove(): void
     {
         [$type, $id] = explode('-', $this->organizingKey, 2);
         $destinationId = $this->destinationFolderId;
+        $this->authorizeDestination($destinationId);
 
         if ($type === 'folder') {
             $folder = Folder::findOrFail($id);
@@ -1060,6 +1073,7 @@ class Index extends Component
     {
         [$type, $id] = explode('-', $this->organizingKey, 2);
         $user = Auth::user();
+        $this->authorizeDestination($this->destinationFolderId);
 
         if ($type === 'folder') {
             $folder = Folder::findOrFail($id);
@@ -1126,7 +1140,7 @@ class Index extends Component
     public function duplicateFolder(int $id): void
     {
         $folder = Folder::findOrFail($id);
-        Gate::authorize('organize', $folder);
+        Gate::authorize('duplicate', $folder);
 
         $this->duplicateFolderTree($folder, $folder->parent_id, Auth::user());
 
@@ -1136,7 +1150,7 @@ class Index extends Component
     public function duplicateDocument(int $id): void
     {
         $document = Document::findOrFail($id);
-        Gate::authorize('organize', $document);
+        Gate::authorize('duplicate', $document);
 
         $user = Auth::user();
         $this->copyDocumentRecord($document, $document->folder_id, $this->uniqueDocumentName($document->original_name, $document->folder_id), $user);
@@ -1322,7 +1336,7 @@ class Index extends Component
      * supersedes it instead of creating a duplicate: the old content is archived as a
      * version and the document is updated in place, pending re-approval.
      */
-    protected function addDocumentVersion(Document $document, \Livewire\Features\SupportFileUploads\TemporaryUploadedFile $upload): void
+    protected function addDocumentVersion(Document $document, TemporaryUploadedFile $upload): void
     {
         Gate::authorize('organize', $document);
 

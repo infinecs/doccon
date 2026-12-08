@@ -159,4 +159,83 @@ class SubfolderAccessTest extends TestCase
         $this->assertSame(['secret-plan.txt'], Document::where('user_id', $this->viewer->id)->pluck('original_name')->all());
         $this->assertFalse(Folder::where('user_id', $this->viewer->id)->where('name', 'Locked')->exists());
     }
+
+    public function test_move_and_copy_only_offer_folders_the_person_can_edit(): void
+    {
+        $mine = Document::factory()->for($this->viewer)->create(['folder_id' => null]);
+        $open = Folder::factory()->for($this->owner)->create(['name' => 'Open']);
+
+        foreach (['openMoveModal', 'openCopyModal'] as $openModal) {
+            $offered = Livewire::actingAs($this->viewer)
+                ->test(DriveIndex::class)
+                ->call($openModal, "document-{$mine->id}")
+                ->get('destinationFolders');
+
+            $this->assertSame([$open->id], $offered->pluck('id')->all());
+        }
+    }
+
+    public function test_a_viewer_cannot_move_or_copy_into_a_view_only_folder(): void
+    {
+        $file = Document::factory()->for($this->viewer)->create(['folder_id' => null]);
+        $folder = Folder::factory()->for($this->viewer)->create(['name' => 'Mine']);
+        Storage::disk('local')->put($file->path, 'x');
+        $documents = Document::count();
+        $folders = Folder::count();
+
+        foreach (["document-{$file->id}", "folder-{$folder->id}"] as $key) {
+            foreach (['openMoveModal' => 'confirmMove', 'openCopyModal' => 'confirmCopy'] as $openModal => $confirm) {
+                foreach ([$this->parent->id, $this->grandchild->id] as $destination) {
+                    Livewire::actingAs($this->viewer)
+                        ->test(DriveIndex::class)
+                        ->call($openModal, $key)
+                        ->set('destinationFolderId', $destination)
+                        ->call($confirm)
+                        ->assertForbidden();
+                }
+            }
+        }
+
+        $this->assertNull($file->fresh()->folder_id);
+        $this->assertNull($folder->fresh()->parent_id);
+        $this->assertSame($documents, Document::count());
+        $this->assertSame($folders, Folder::count());
+    }
+
+    public function test_an_editor_can_move_and_copy_into_the_folder(): void
+    {
+        $file = Document::factory()->for($this->editor)->create(['folder_id' => null, 'original_name' => 'mine.txt']);
+        Storage::disk('local')->put($file->path, 'x');
+
+        foreach (['openCopyModal' => 'confirmCopy', 'openMoveModal' => 'confirmMove'] as $openModal => $confirm) {
+            Livewire::actingAs($this->editor)
+                ->test(DriveIndex::class)
+                ->call($openModal, "document-{$file->id}")
+                ->set('destinationFolderId', $this->parent->id)
+                ->call($confirm)
+                ->assertHasNoErrors();
+        }
+
+        $this->assertSame($this->parent->id, $file->fresh()->folder_id);
+        $this->assertSame(2, Document::where('folder_id', $this->parent->id)->count());
+    }
+
+    public function test_duplicating_in_place_needs_edit_access_to_the_containing_folder(): void
+    {
+        // Uploaded while they could still edit; they've since been made view-only.
+        $file = Document::factory()->for($this->parent)->for($this->viewer)->create();
+        $folder = Folder::factory()->for($this->viewer)->create(['parent_id' => $this->parent->id]);
+        Storage::disk('local')->put($file->path, 'x');
+
+        Livewire::actingAs($this->viewer)->test(DriveIndex::class)->call('duplicateDocument', $file->id)->assertForbidden();
+        Livewire::actingAs($this->viewer)->test(DriveIndex::class)->call('duplicateFolder', $folder->id)->assertForbidden();
+
+        FolderPermission::where('folder_id', $this->parent->id)->where('user_id', $this->viewer->id)->update(['access' => 'editor']);
+
+        Livewire::actingAs($this->viewer)->test(DriveIndex::class)->call('duplicateDocument', $file->id)->assertOk();
+        Livewire::actingAs($this->viewer)->test(DriveIndex::class)->call('duplicateFolder', $folder->id)->assertOk();
+
+        $this->assertSame(2, Document::where('folder_id', $this->parent->id)->where('user_id', $this->viewer->id)->count());
+        $this->assertSame(2, Folder::where('parent_id', $this->parent->id)->where('user_id', $this->viewer->id)->count());
+    }
 }

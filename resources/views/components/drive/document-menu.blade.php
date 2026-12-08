@@ -196,10 +196,12 @@
                     Copy to&hellip;
                 </button>
             @endcan
-            @can('organize', $document)
+            @can('duplicate', $document)
                 <button type="button" @click="open = false" wire:click="duplicateDocument({{ $document->id }})" class="block w-full px-4 py-2 text-start text-sm leading-5 text-gray-700 hover:bg-gray-100">
                     Duplicate
                 </button>
+            @endcan
+            @can('organize', $document)
                 <button type="button" @click="open = false" wire:click="openAccessHistory({{ $document->id }})" class="block w-full px-4 py-2 text-start text-sm leading-5 text-gray-700 hover:bg-gray-100">
                     Read receipts
                 </button>

@@ -64,10 +64,20 @@ class FolderPolicy
     }
 
     /**
-     * Determine whether the user can move, duplicate, or recolor the folder.
+     * Determine whether the user can move, rename, or recolor the folder.
      */
     public function organize(User $user, Folder $folder): bool
     {
         return $user->isAdmin() || $user->id === $folder->user_id;
+    }
+
+    /**
+     * Determine whether the user can duplicate the folder in place, which adds a
+     * subfolder to its parent.
+     */
+    public function duplicate(User $user, Folder $folder): bool
+    {
+        return $this->organize($user, $folder)
+            && (! $folder->parent || $folder->parent->userCanEdit($user));
     }
 }
