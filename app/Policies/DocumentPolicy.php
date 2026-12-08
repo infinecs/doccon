@@ -84,6 +84,16 @@ class DocumentPolicy
     }
 
     /**
+     * Determine whether the user can replace the document's content with a new version.
+     * Like any other upload, this also needs edit access to the folder it's in.
+     */
+    public function addVersion(User $user, Document $document): bool
+    {
+        return $this->organize($user, $document)
+            && (! $document->folder || $document->folder->userCanEdit($user));
+    }
+
+    /**
      * Determine whether the user can create or revoke public share links for the document.
      */
     public function share(User $user, Document $document): bool

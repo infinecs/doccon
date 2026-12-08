@@ -152,4 +152,92 @@ class DocumentVersioningTest extends TestCase
         Storage::disk('local')->assertMissing('documents/old.pdf');
         $this->assertDatabaseMissing('document_versions', ['document_id' => $document->id]);
     }
+
+    public function test_add_new_version_makes_the_chosen_file_the_latest_and_keeps_the_documents_name(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['original_name' => 'Procedure.pdf', 'path' => 'documents/v1.pdf', 'status' => Document::STATUS_APPROVED]);
+        Storage::disk('local')->put('documents/v1.pdf', 'old contents');
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->assertSee('Add new version')
+            ->call('openNewVersion', $document->id)
+            ->assertSee('becomes version 2')
+            ->set('newVersionFile', UploadedFile::fake()->create('procedure final rev 01.PDF', 200, 'application/pdf'))
+            ->call('saveNewVersion')
+            ->assertHasNoErrors()
+            ->assertSet('newVersionDocumentId', null);
+
+        $document->refresh();
+        $this->assertSame(1, Document::count());
+        $this->assertSame('Procedure.pdf', $document->original_name);
+        $this->assertSame(2, $document->current_version);
+        $this->assertSame(Document::STATUS_PENDING, $document->status);
+        $this->assertNotSame('documents/v1.pdf', $document->path);
+        $this->assertDatabaseHas('document_versions', ['document_id' => $document->id, 'version_number' => 1, 'path' => 'documents/v1.pdf']);
+        Storage::disk('local')->assertExists(['documents/v1.pdf', $document->path]);
+    }
+
+    public function test_a_super_admins_new_version_is_approved_straight_away(): void
+    {
+        $superadmin = User::factory()->superadmin()->create();
+        $document = Document::factory()->for($superadmin)->create(['original_name' => 'Procedure.pdf', 'status' => Document::STATUS_APPROVED]);
+
+        Livewire::actingAs($superadmin)
+            ->test(DriveIndex::class)
+            ->call('openNewVersion', $document->id)
+            ->set('newVersionFile', UploadedFile::fake()->create('new.pdf', 10, 'application/pdf'))
+            ->call('saveNewVersion')
+            ->assertHasNoErrors();
+
+        $this->assertSame(2, $document->fresh()->current_version);
+        $this->assertTrue($document->fresh()->isApproved());
+    }
+
+    public function test_a_new_version_must_be_chosen_and_be_the_same_file_type(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['original_name' => 'Procedure.docx']);
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openNewVersion', $document->id)
+            ->call('saveNewVersion')
+            ->assertHasErrors('newVersionFile')
+            ->set('newVersionFile', UploadedFile::fake()->create('Procedure.pdf', 10, 'application/pdf'))
+            ->call('saveNewVersion')
+            ->assertHasErrors('newVersionFile')
+            ->assertSee('must also be a .docx file');
+
+        $this->assertSame(1, $document->fresh()->current_version);
+        $this->assertDatabaseCount('document_versions', 0);
+    }
+
+    public function test_only_the_owner_or_an_admin_with_edit_access_can_add_a_version(): void
+    {
+        $owner = User::factory()->create();
+        $folder = Folder::factory()->create();
+        $document = Document::factory()->for($owner)->create(['folder_id' => $folder->id, 'original_name' => 'Procedure.pdf', 'status' => Document::STATUS_APPROVED]);
+
+        Livewire::actingAs(User::factory()->create())
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->assertSee('Procedure.pdf')
+            ->assertDontSee('Add new version')
+            ->call('openNewVersion', $document->id)
+            ->assertForbidden();
+
+        Livewire::actingAs(User::factory()->admin()->create())
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->call('openNewVersion', $document->id)
+            ->assertOk();
+
+        // The owner's access to the folder was since reduced to view-only.
+        $folder->permissions()->create(['user_id' => $owner->id, 'access' => 'viewer']);
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class, ['folderId' => $folder->id])
+            ->call('openNewVersion', $document->id)
+            ->assertForbidden();
+    }
 }

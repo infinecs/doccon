@@ -57,6 +57,11 @@ class Index extends Component
 
     public ?int $versionHistoryId = null;
 
+    public ?int $newVersionDocumentId = null;
+
+    /** @var \Livewire\Features\SupportFileUploads\TemporaryUploadedFile|null */
+    public $newVersionFile = null;
+
     public ?int $previewDocumentId = null;
 
     public ?int $commentsDocumentId = null;
@@ -359,6 +364,12 @@ class Index extends Component
     public function versionHistoryDocument(): ?Document
     {
         return $this->versionHistoryId ? Document::find($this->versionHistoryId) : null;
+    }
+
+    #[Computed]
+    public function newVersionDocument(): ?Document
+    {
+        return $this->newVersionDocumentId ? Document::find($this->newVersionDocumentId) : null;
     }
 
     #[Computed]
@@ -1353,6 +1364,53 @@ class Index extends Component
         if (! $autoApproved) {
             $this->notifyApprovers($document->fresh());
         }
+    }
+
+    public function openNewVersion(int $id): void
+    {
+        Gate::authorize('addVersion', Document::findOrFail($id));
+
+        $this->closeNewVersion();
+        $this->newVersionDocumentId = $id;
+    }
+
+    public function closeNewVersion(): void
+    {
+        $this->reset('newVersionDocumentId', 'newVersionFile');
+        $this->resetErrorBag('newVersionFile');
+        unset($this->newVersionDocument);
+    }
+
+    /**
+     * The "Add new version" action: the chosen file becomes the document's latest version
+     * whatever it's called, and the document keeps its own name. The file type has to
+     * match because every version is downloaded under that one name.
+     */
+    public function saveNewVersion(): void
+    {
+        $document = Document::findOrFail($this->newVersionDocumentId);
+        Gate::authorize('addVersion', $document);
+
+        $this->validate(
+            ['newVersionFile' => ['required', 'file', 'max:51200']],
+            ['newVersionFile.required' => 'Choose a file first.', 'newVersionFile.max' => 'The file must not be larger than 50MB.'],
+        );
+
+        $expected = Str::lower(pathinfo($document->original_name, PATHINFO_EXTENSION));
+        $actual = Str::lower(pathinfo($this->newVersionFile->getClientOriginalName(), PATHINFO_EXTENSION));
+
+        if ($expected !== $actual) {
+            $this->addError('newVersionFile', $expected === ''
+                ? 'The new version must be the same type of file as this document.'
+                : "The new version must also be a .{$expected} file.");
+
+            return;
+        }
+
+        $this->addDocumentVersion($document, $this->newVersionFile);
+
+        $this->closeNewVersion();
+        unset($this->documents, $this->items);
     }
 
     public function openVersionHistory(int $id): void

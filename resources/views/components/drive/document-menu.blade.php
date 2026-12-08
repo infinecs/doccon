@@ -147,6 +147,11 @@
                         <span x-show="copied" x-cloak class="text-green-600">Copied!</span>
                     </button>
                 @endcan
+                @can('addVersion', $document)
+                    <button type="button" @click="open = false" wire:click="openNewVersion({{ $document->id }})" class="block w-full px-4 py-2 text-start text-sm leading-5 text-gray-700 hover:bg-gray-100">
+                        Add new version
+                    </button>
+                @endcan
                 <button type="button" @click="open = false" wire:click="openVersionHistory({{ $document->id }})" class="block w-full px-4 py-2 text-start text-sm leading-5 text-gray-700 hover:bg-gray-100">
                     Version history
                 </button>

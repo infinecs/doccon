@@ -551,6 +551,46 @@
         </div>
     @endif
 
+    {{-- New Version Modal --}}
+    @if ($this->newVersionDocument)
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeNewVersion">
+            <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+                <h2 class="text-lg font-medium text-gray-900">Add new version</h2>
+                <p class="mt-1 truncate text-sm font-medium text-gray-700" title="{{ $this->newVersionDocument->original_name }}">{{ $this->newVersionDocument->original_name }}</p>
+                <p class="mt-1 text-sm text-gray-500">
+                    The file you choose becomes version {{ $this->newVersionDocument->current_version + 1 }}, the latest. The document keeps its name, and version {{ $this->newVersionDocument->current_version }} stays in the version history.
+                    @unless (auth()->user()->isSuperAdmin())
+                        Others can't open the document until the new version is approved.
+                    @endunless
+                </p>
+
+                <form wire:submit="saveNewVersion" class="mt-4" x-data="{ uploadError: false }">
+                    @php $versionExtension = pathinfo($this->newVersionDocument->original_name, PATHINFO_EXTENSION); @endphp
+                    <input
+                        type="file"
+                        wire:model="newVersionFile"
+                        @if ($versionExtension !== '') accept=".{{ $versionExtension }}" @endif
+                        x-on:livewire-upload-start="uploadError = false"
+                        x-on:livewire-upload-error="uploadError = true"
+                        class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
+                    />
+                    <x-input-error :messages="$errors->get('newVersionFile')" class="mt-2" />
+
+                    <p x-show="uploadError" x-cloak class="mt-2 text-sm text-red-600">
+                        The file failed to upload. It may exceed the 50MB size limit, or the connection was interrupted &mdash; please try again.
+                    </p>
+
+                    <div wire:loading wire:target="newVersionFile" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
+
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="button" wire:click="closeNewVersion" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                        <x-primary-button wire:loading.attr="disabled" wire:target="newVersionFile, saveNewVersion">Add version</x-primary-button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
     {{-- Folder Settings Modal --}}
     @if ($this->managingFolder)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeFolderSettings">
@@ -820,7 +860,7 @@
                             </div>
                         </li>
                     @empty
-                        <li class="px-3 py-2 text-sm text-gray-500">No earlier versions yet. Uploading a file with the same name here will create one.</li>
+                        <li class="px-3 py-2 text-sm text-gray-500">No earlier versions yet. Right-click the file and choose &ldquo;Add new version&rdquo; to update it.</li>
                     @endforelse
                 </ul>
 
