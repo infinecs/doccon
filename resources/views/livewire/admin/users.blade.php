@@ -23,7 +23,7 @@
                     type="button"
                     @click="$dispatch('confirm-modal', {
                         title: 'Delete selected users?',
-                        message: 'Delete {{ count($selected) }} user(s)? This can\'t be undone.',
+                        message: 'Delete {{ count($selected) }} user(s)? Their folders and files will be moved to your account. This can\'t be undone.',
                         confirmLabel: 'Delete',
                         action: 'bulkDelete',
                         params: [],
@@ -107,7 +107,7 @@
                                         type="button"
                                         @click="$dispatch('confirm-modal', {
                                             title: 'Delete user?',
-                                            message: 'Delete {{ $user->name }}? This can\'t be undone.',
+                                            message: @js("Delete {$user->name}? Their folders and files will be moved to your account. This can't be undone."),
                                             confirmLabel: 'Delete',
                                             action: 'delete',
                                             params: [{{ $user->id }}],

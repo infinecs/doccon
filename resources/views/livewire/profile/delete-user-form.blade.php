@@ -17,7 +17,15 @@ new class extends Component
             'password' => ['required', 'string', 'current_password'],
         ]);
 
-        tap(Auth::user(), $logout(...))->delete();
+        $user = Auth::user();
+
+        if (($user->isAdmin() || $user->ownsFiles()) && ! $user->fileSuccessor()) {
+            $this->addError('password', 'There is no other administrator to take over. Make someone else an Admin or Super Admin first.');
+
+            return;
+        }
+
+        tap($user, $logout(...))->delete();
 
         $this->redirect('/', navigate: true);
     }
@@ -30,7 +38,7 @@ new class extends Component
         </h2>
 
         <p class="mt-1 text-sm text-gray-600">
-            {{ __('Once your account is deleted, all of its resources and data will be permanently deleted. Before deleting your account, please download any data or information that you wish to retain.') }}
+            {{ __('Deleting your account is permanent. Your folders and files are kept and handed over to an administrator.') }}
         </p>
     </header>
 
@@ -47,7 +55,7 @@ new class extends Component
             </h2>
 
             <p class="mt-1 text-sm text-gray-600">
-                {{ __('Once your account is deleted, all of its resources and data will be permanently deleted. Please enter your password to confirm you would like to permanently delete your account.') }}
+                {{ __('This can\'t be undone. Your folders and files will be handed over to an administrator. Enter your password to confirm.') }}
             </p>
 
             <div class="mt-6">

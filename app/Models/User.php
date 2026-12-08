@@ -10,7 +10,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use LogicException;
 
 class User extends Authenticatable
 {
@@ -92,6 +94,55 @@ class User extends Authenticatable
             'two_factor_confirmed_at' => 'datetime',
             'suspended_at' => 'datetime',
         ];
+    }
+
+    /**
+     * The database cascades a user's deletion to every folder and document they own
+     * (and to other people's documents inside those folders), so hand them over first.
+     */
+    protected static function booted(): void
+    {
+        static::deleting(function (User $user) {
+            if (! $user->ownsFiles()) {
+                return;
+            }
+
+            $successor = $user->fileSuccessor()
+                ?? throw new LogicException("Cannot delete user {$user->id}: there is no administrator to take over their files.");
+
+            // toBase() keeps updated_at as it was: the files themselves haven't changed.
+            Folder::withTrashed()->where('user_id', $user->id)->toBase()->update(['user_id' => $successor->id]);
+            Document::withTrashed()->where('user_id', $user->id)->toBase()->update(['user_id' => $successor->id]);
+        });
+    }
+
+    public function ownsFiles(): bool
+    {
+        return Folder::withTrashed()->where('user_id', $this->id)->exists()
+            || Document::withTrashed()->where('user_id', $this->id)->exists();
+    }
+
+    /**
+     * Who takes over this user's folders and documents when the account is deleted:
+     * the admin doing the deleting, otherwise the longest-standing active super admin,
+     * otherwise an admin.
+     */
+    public function fileSuccessor(): ?User
+    {
+        $actor = Auth::user();
+
+        if ($actor && $actor->id !== $this->id && $actor->isAdmin()) {
+            return $actor;
+        }
+
+        $candidates = static::query()
+            ->whereKeyNot($this->id)
+            ->whereIn('role', [self::ROLE_SUPERADMIN, self::ROLE_ADMIN])
+            ->whereNull('suspended_at')
+            ->orderBy('id')
+            ->get();
+
+        return $candidates->firstWhere('role', self::ROLE_SUPERADMIN) ?? $candidates->first();
     }
 
     public function teams(): BelongsToMany
