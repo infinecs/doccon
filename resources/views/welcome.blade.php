@@ -43,12 +43,6 @@
                             <a href="{{ route('login') }}" class="rounded-md px-6 py-3 text-sm font-semibold text-white bg-primary-600 hover:bg-primary-500 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
                                 Log in
                             </a>
-
-                            @if (Route::has('register'))
-                                <a href="{{ route('register') }}" class="rounded-md px-6 py-3 text-sm font-semibold text-primary-100 ring-1 ring-primary-400/40 hover:text-white hover:ring-primary-300 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
-                                    Create an account
-                                </a>
-                            @endif
                         @endauth
                     </div>
                 </main>
