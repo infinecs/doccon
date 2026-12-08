@@ -16,11 +16,23 @@
             <div class="mt-6 w-full overflow-hidden rounded-lg bg-white px-6 py-6 shadow-md sm:max-w-md">
                 <div class="flex items-center gap-2">
                     <svg class="size-5 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" /></svg>
-                    <h1 class="text-lg font-medium text-gray-900">Password required</h1>
+                    <h1 class="text-lg font-medium text-gray-900">{{ $link->hasPassword() ? 'Password required' : 'Login required' }}</h1>
                 </div>
-                <p class="mt-1 text-sm text-gray-500">This shared link is password-protected.</p>
+                <p class="mt-1 text-sm text-gray-500">
+                    @if ($link->isPrivate())
+                        Enter the password for this shared link to continue.
+                    @elseif (auth()->check())
+                        Your account doesn't have access to this item.
+                        {{ $link->hasPassword() ? 'Enter the password you were given to continue.' : 'Ask the person who sent you the link for access.' }}
+                    @elseif ($link->hasPassword())
+                        Enter the password you were given, or log in to your account.
+                    @else
+                        Log in to your account to open this shared link.
+                    @endif
+                </p>
 
-                <form method="POST" action="{{ route('share.unlock', $token) }}" class="mt-4">
+                @if ($link->hasPassword())
+                <form method="POST" action="{{ route('share.unlock', $link->token) }}" class="mt-4">
                     @csrf
                     <label for="password" class="sr-only">Password</label>
                     <input
@@ -39,6 +51,20 @@
                         Unlock
                     </button>
                 </form>
+                @endif
+
+                @guest
+                    @if ($link->hasPassword())
+                        <div class="mt-4 flex items-center gap-3 text-xs text-gray-400">
+                            <span class="h-px flex-1 bg-gray-200"></span>
+                            or
+                            <span class="h-px flex-1 bg-gray-200"></span>
+                        </div>
+                    @endif
+                    <a href="{{ route('login') }}" class="mt-4 block w-full rounded-md px-4 py-2 text-center text-sm font-medium text-primary-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50">
+                        Log in to your account
+                    </a>
+                @endguest
             </div>
         </div>
     </body>

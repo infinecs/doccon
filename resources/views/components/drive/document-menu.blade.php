@@ -60,6 +60,7 @@
         if ($event.detail.key === @js($key)) {
             copied = true;
             try { navigator.clipboard.writeText($event.detail.url) } catch (e) {}
+            if ($event.detail.created) { open = false }
             setTimeout(() => { copied = false; open = false }, 2000);
         }
     "
@@ -128,12 +129,9 @@
                             <span x-show="! copied">Copy link</span>
                             <span x-show="copied" x-cloak class="text-green-600">Copied!</span>
                         </span>
-                        <span
-                            x-show="copied"
-                            x-cloak
-                            @click.stop="open = false; $wire.openShareLinks(@js($key))"
-                            class="text-xs font-medium text-primary-700 hover:text-primary-900 hover:underline"
-                        >Manage</span>
+                    </button>
+                    <button type="button" @click="open = false" wire:click="openShareLinks('{{ $key }}')" class="block w-full px-4 py-2 text-start text-sm leading-5 text-gray-700 hover:bg-gray-100">
+                        Manage sharing
                     </button>
                 @else
                     <button

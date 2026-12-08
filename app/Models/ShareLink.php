@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -78,17 +79,51 @@ class ShareLink extends Model
         return $this->password_hash !== null;
     }
 
+    /**
+     * Set a new random password and return it. Only the hash is stored, so this is
+     * the one chance to show it. Look-alike characters (0/O, 1/I/L) are left out.
+     */
+    public function generatePassword(): string
+    {
+        $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+        $password = '';
+
+        for ($i = 0; $i < 10; $i++) {
+            $password .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+
+        $this->forceFill(['password_hash' => Hash::make($password)]);
+
+        return $password;
+    }
+
+    /**
+     * Remembered in the visitor's session once they enter the password. Changes with
+     * the password, so setting a new one locks out everybody who used the old one.
+     */
+    public function unlockFingerprint(): string
+    {
+        return hash('sha256', $this->token.'|'.$this->password_hash);
+    }
+
     public function verifyPassword(string $password): bool
     {
         return $this->password_hash !== null && Hash::check($password, $this->password_hash);
     }
 
     /**
-     * Whether the given (already authenticated) user may open this private link:
-     * the creator, an admin, or someone explicitly added to the allow-list.
+     * Whether the given (already authenticated) user may open this link by being signed
+     * in. Private links: the creator, an admin, or someone on the allow-list. Other
+     * links: anyone whose account can already open the shared file or folder.
      */
     public function isAuthorized(User $user): bool
     {
+        if (! $this->isPrivate()) {
+            $shared = $this->document ?? $this->folder;
+
+            return $shared !== null && Gate::forUser($user)->allows('view', $shared);
+        }
+
         return $user->id === $this->created_by
             || $user->isAdmin()
             || $this->authorizedUsers()->where('users.id', $user->id)->exists();

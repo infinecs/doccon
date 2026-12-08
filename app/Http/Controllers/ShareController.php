@@ -5,8 +5,10 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\Folder;
 use App\Models\ShareLink;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -24,8 +26,13 @@ class ShareController extends Controller
             return $redirect;
         }
 
-        if ($link->hasPassword() && ! $request->session()->get("share_unlocked_{$token}")) {
-            return view('share.password', ['token' => $token]);
+        if (! $this->isUnlocked($request, $link)) {
+            if (! Auth::check()) {
+                // Bring them back here if they choose to log in instead.
+                redirect()->setIntendedUrl(route('share.show', $token));
+            }
+
+            return view('share.password', ['link' => $link]);
         }
 
         return view('share.show', ['link' => $link]);
@@ -39,11 +46,23 @@ class ShareController extends Controller
 
         $request->validate(['password' => ['required', 'string']]);
 
+        $throttleKey = "share-unlock|{$link->id}|{$request->ip()}";
+
+        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+            throw ValidationException::withMessages([
+                'password' => 'Too many attempts. Try again in '.RateLimiter::availableIn($throttleKey).' seconds.',
+            ]);
+        }
+
         if (! $link->verifyPassword($request->string('password'))) {
+            RateLimiter::hit($throttleKey);
+
             throw ValidationException::withMessages(['password' => 'Incorrect password.']);
         }
 
-        $request->session()->put("share_unlocked_{$token}", true);
+        RateLimiter::clear($throttleKey);
+
+        $request->session()->put("share_unlocked_{$token}", $link->unlockFingerprint());
 
         return redirect()->route('share.show', $token);
     }
@@ -58,8 +77,8 @@ class ShareController extends Controller
             return $redirect;
         }
 
-        if ($link->hasPassword() && ! $request->session()->get("share_unlocked_{$token}")) {
-            abort(403);
+        if (! $this->isUnlocked($request, $link)) {
+            return redirect()->route('share.show', $token);
         }
 
         $link->recordAccess();
@@ -71,10 +90,10 @@ class ShareController extends Controller
             return Storage::disk('local')->download($document->path, $document->original_name);
         }
 
-        return $this->downloadFolderZip($link->folder);
+        return $this->downloadFolderZip($link->folder, $link->creator);
     }
 
-    protected function downloadFolderZip(Folder $folder)
+    protected function downloadFolderZip(Folder $folder, ?User $sharedBy)
     {
         $zipPath = storage_path('app/tmp/'.Str::uuid().'.zip');
 
@@ -86,7 +105,7 @@ class ShareController extends Controller
         $openResult = $zip->open($zipPath, ZipArchive::CREATE);
         abort_unless($openResult === true, 500, "Could not create zip archive (error code {$openResult}).");
 
-        $this->addFolderToZip($zip, $folder, $folder->name);
+        $this->addFolderToZip($zip, $folder, $folder->name, $sharedBy);
 
         $zip->close();
         abort_unless(file_exists($zipPath), 500, 'Zip archive was not written.');
@@ -94,7 +113,11 @@ class ShareController extends Controller
         return response()->download($zipPath, $folder->name.'.zip')->deleteFileAfterSend(true);
     }
 
-    protected function addFolderToZip(ZipArchive $zip, Folder $folder, string $path): void
+    /**
+     * A subfolder with its own access list is only included if the person who shared
+     * the link can open it themselves.
+     */
+    protected function addFolderToZip(ZipArchive $zip, Folder $folder, string $path, ?User $sharedBy): void
     {
         $zip->addEmptyDir($path);
 
@@ -107,8 +130,30 @@ class ShareController extends Controller
         }
 
         foreach (Folder::where('parent_id', $folder->id)->get() as $child) {
-            $this->addFolderToZip($zip, $child, $path.'/'.$child->name);
+            if ($child->permissions()->exists() && ! ($sharedBy && $child->userHasAccess($sharedBy))) {
+                continue;
+            }
+
+            $this->addFolderToZip($zip, $child, $path.'/'.$child->name, $sharedBy);
         }
+    }
+
+    /**
+     * Whether this visitor may see what the link shares. No link opens anonymously:
+     * it takes the link's password, or an account that can already open the item.
+     * On a private link a password is an extra step on top of the allow-list check
+     * in guardPrivate(), not an alternative to it.
+     */
+    protected function isUnlocked(Request $request, ShareLink $link): bool
+    {
+        $enteredPassword = $link->hasPassword()
+            && $request->session()->get("share_unlocked_{$link->token}") === $link->unlockFingerprint();
+
+        if ($link->isPrivate()) {
+            return ! $link->hasPassword() || $enteredPassword;
+        }
+
+        return $enteredPassword || (Auth::check() && $link->isAuthorized(Auth::user()));
     }
 
     /**

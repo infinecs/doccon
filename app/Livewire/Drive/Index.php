@@ -75,6 +75,11 @@ class Index extends Component
 
     public string $newSharePassword = '';
 
+    /** A just-generated share password, shown once because only its hash is stored. */
+    public ?string $revealedSharePassword = null;
+
+    public ?int $revealedShareLinkId = null;
+
     public string $newShareExpiresAt = '';
 
     public string $newShareVisibility = ShareLink::VISIBILITY_PUBLIC;
@@ -296,6 +301,24 @@ class Index extends Component
         return $this->managingFolderId
             ? Folder::with(['permissions.user', 'permissions.team'])->find($this->managingFolderId)
             : null;
+    }
+
+    /**
+     * The parent folder whose access list the folder being managed currently follows,
+     * or null if it has its own list or is open to everyone.
+     */
+    #[Computed]
+    public function managingFolderInheritsFrom(): ?Folder
+    {
+        $source = $this->managingFolder?->accessSource();
+
+        return $source && ! $source->is($this->managingFolder) ? $source : null;
+    }
+
+    #[Computed]
+    public function folderDetailsAccessSource(): ?Folder
+    {
+        return $this->folderDetails?->accessSource()?->load(['permissions.user', 'permissions.team']);
     }
 
     #[Computed]
@@ -1112,6 +1135,8 @@ class Index extends Component
 
     protected function duplicateFolderTree(Folder $source, ?int $destinationParentId, User $user): Folder
     {
+        $children = Folder::where('parent_id', $source->id)->get()->filter(fn (Folder $child) => $child->userHasAccess($user));
+
         $copy = Folder::create([
             'parent_id' => $destinationParentId,
             'user_id' => $user->id,
@@ -1119,11 +1144,14 @@ class Index extends Component
             'color' => $source->color,
         ]);
 
+        // Only copy what this person can already open: the copy belongs to them.
         foreach ($source->documents as $document) {
-            $this->copyDocumentRecord($document, $copy->id, $document->original_name, $user);
+            if (Gate::forUser($user)->allows('view', $document)) {
+                $this->copyDocumentRecord($document, $copy->id, $document->original_name, $user);
+            }
         }
 
-        foreach (Folder::where('parent_id', $source->id)->get() as $child) {
+        foreach ($children as $child) {
             $this->duplicateFolderTree($child, $copy->id, $user);
         }
 
@@ -1264,10 +1292,10 @@ class Index extends Component
      */
     protected function notifyApprovers(Document $document): void
     {
-        $folder = $document->folder;
+        $source = $document->folder?->accessSource();
 
-        if ($folder && $folder->approvers()->exists()) {
-            $approvers = $folder->approvers()->with(['user', 'team.members'])->get()
+        if ($source && $source->approvers()->exists()) {
+            $approvers = $source->approvers()->with(['user', 'team.members'])->get()
                 ->flatMap(fn (FolderPermission $permission) => $permission->isTeamGrant() ? $permission->team->members : [$permission->user])
                 ->unique('id');
         } else {
@@ -1515,11 +1543,9 @@ class Index extends Component
     }
 
     /**
-     * The "Copy link" action for owners/admins: reuse an existing simple (no
-     * password, unexpired) share link if one exists, otherwise create one on the
-     * fly, and hand the URL back to the browser to copy — no modal required for
-     * the common case. Managing passwords/expiry/revocation still goes through
-     * openShareLinks().
+     * The "Copy link" action for owners/admins: hand back the URL of a working link
+     * they made earlier (so they already have its password), otherwise create one with
+     * a generated password and open the share window to show that password once.
      */
     public function copyShareLink(string $key): void
     {
@@ -1529,17 +1555,46 @@ class Index extends Component
 
         $link = $model->shareLinks()
             ->where('visibility', ShareLink::VISIBILITY_PUBLIC)
-            ->whereNull('password_hash')
+            ->where('created_by', Auth::id())
+            ->whereNotNull('password_hash')
             ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
             ->first();
 
         if (! $link) {
             $link = new ShareLink(['created_by' => Auth::id(), 'visibility' => ShareLink::VISIBILITY_PUBLIC]);
             $model instanceof Folder ? $link->folder_id = $model->id : $link->document_id = $model->id;
+            $password = $link->generatePassword();
             $link->save();
+
+            $this->openShareLinks($key);
+            $this->revealSharePassword($link, $password);
         }
 
-        $this->dispatch('share-link-copied', url: route('share.show', $link->token), key: $key);
+        $this->dispatch('share-link-copied', url: route('share.show', $link->token), key: $key, created: $link->wasRecentlyCreated);
+    }
+
+    protected function revealSharePassword(ShareLink $link, string $password): void
+    {
+        $this->revealedShareLinkId = $link->id;
+        $this->revealedSharePassword = $password;
+    }
+
+    /**
+     * Give a link a new generated password, e.g. because the old one was lost. The old
+     * password stops working, including for visitors who already entered it.
+     */
+    public function resetSharePassword(int $id): void
+    {
+        $link = ShareLink::findOrFail($id);
+        $model = $link->document_id ? $link->document : $link->folder;
+        abort_unless($model, 404);
+        Gate::authorize('share', $model);
+
+        $password = $link->generatePassword();
+        $link->save();
+
+        $this->revealSharePassword($link, $password);
+        unset($this->shareLinksList);
     }
 
     public function openAccessHistory(int $id): void
@@ -1562,6 +1617,7 @@ class Index extends Component
         Gate::authorize('share', $model);
 
         $this->shareLinksKey = $key;
+        $this->reset('revealedSharePassword', 'revealedShareLinkId');
         $this->newSharePassword = '';
         $this->newShareExpiresAt = '';
         $this->newShareVisibility = ShareLink::VISIBILITY_PUBLIC;
@@ -1571,6 +1627,7 @@ class Index extends Component
     public function closeShareLinks(): void
     {
         $this->shareLinksKey = null;
+        $this->reset('revealedSharePassword', 'revealedShareLinkId');
         $this->newSharePassword = '';
         $this->newShareExpiresAt = '';
         $this->newShareVisibility = ShareLink::VISIBILITY_PUBLIC;
@@ -1584,7 +1641,7 @@ class Index extends Component
         Gate::authorize('share', $model);
 
         $data = $this->validate([
-            'newSharePassword' => ['nullable', 'string', 'min:4', 'max:100'],
+            'newSharePassword' => ['nullable', 'string', 'min:8', 'max:100'],
             'newShareExpiresAt' => ['nullable', 'date', 'after:now'],
             'newShareVisibility' => ['required', Rule::in([ShareLink::VISIBILITY_PUBLIC, ShareLink::VISIBILITY_PRIVATE])],
             'newShareAuthorizedUserIds' => ['array'],
@@ -1603,11 +1660,21 @@ class Index extends Component
             $link->document_id = $model->id;
         }
 
+        $generatedPassword = null;
+
         if (filled($data['newSharePassword'])) {
             $link->forceFill(['password_hash' => Hash::make($data['newSharePassword'])]);
+        } elseif (! $link->isPrivate()) {
+            $generatedPassword = $link->generatePassword();
         }
 
         $link->save();
+
+        $this->reset('revealedSharePassword', 'revealedShareLinkId');
+
+        if ($generatedPassword !== null) {
+            $this->revealSharePassword($link, $generatedPassword);
+        }
 
         if ($data['newShareVisibility'] === ShareLink::VISIBILITY_PRIVATE && filled($data['newShareAuthorizedUserIds'])) {
             $link->authorizedUsers()->sync($data['newShareAuthorizedUserIds']);
@@ -1784,7 +1851,7 @@ class Index extends Component
         $user->notify(new FolderAccessGranted($folder, $permission));
 
         $this->newPermissionUserId = '';
-        unset($this->managingFolder, $this->folders, $this->items);
+        unset($this->managingFolder, $this->managingFolderInheritsFrom, $this->folders, $this->items);
     }
 
     public function addFolderTeam(): void
@@ -1812,7 +1879,7 @@ class Index extends Component
         $team->members->each(fn (User $member) => $member->notify(new FolderAccessGranted($folder, $permission)));
 
         $this->newPermissionTeamId = '';
-        unset($this->managingFolder, $this->folders, $this->items);
+        unset($this->managingFolder, $this->managingFolderInheritsFrom, $this->folders, $this->items);
     }
 
     public function removeFolderPermission(int $permissionId): void
@@ -1832,7 +1899,7 @@ class Index extends Component
         ]);
 
         $permission->delete();
-        unset($this->managingFolder, $this->folders, $this->items);
+        unset($this->managingFolder, $this->managingFolderInheritsFrom, $this->folders, $this->items);
     }
 
     /**

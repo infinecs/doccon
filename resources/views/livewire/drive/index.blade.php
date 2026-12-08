@@ -557,8 +557,10 @@
             <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
                 <h2 class="text-lg font-medium text-gray-900">{{ $this->managingFolder->name }} &mdash; access</h2>
                 <p class="mt-1 text-sm text-gray-500">
-                    @if ($this->managingFolder->isRestricted())
-                        Only the people and teams listed below can see this folder. Viewers can only view and download; editors can also upload and organize; approvers can also approve uploads. Team members automatically gain access as they join or leave the team.
+                    @if ($this->managingFolderInheritsFrom)
+                        This folder follows the access list of &ldquo;{{ $this->managingFolderInheritsFrom->name }}&rdquo;. Add a person or team below to give it its own list instead.
+                    @elseif ($this->managingFolder->isRestricted())
+                        Only the people and teams listed below can see this folder. Viewers can only view and download; editors can also upload and organize; approvers can also approve uploads. Team members automatically gain access as they join or leave the team. Subfolders follow this list unless they have their own.
                     @else
                         This folder is currently open to everyone. Add a person or team below to restrict it.
                     @endif
@@ -587,7 +589,7 @@
                             <button type="button" wire:click="removeFolderPermission({{ $permission->id }})" class="text-xs font-medium text-red-600 hover:text-red-800">Remove</button>
                         </li>
                     @empty
-                        <li class="px-2 py-1.5 text-sm text-gray-500">No one has been assigned yet.</li>
+                        <li class="px-2 py-1.5 text-sm text-gray-500">{{ $this->managingFolderInheritsFrom ? 'No one has been added to this folder directly.' : 'No one has been assigned yet.' }}</li>
                     @endforelse
                 </ul>
 
@@ -667,17 +669,20 @@
 
                 <div class="mt-5 border-t border-gray-100 pt-4">
                     <h3 class="text-sm font-medium text-gray-900">Access</h3>
-                    @if (! $this->folderDetails->isRestricted())
+                    @if (! $this->folderDetailsAccessSource)
                         <p class="mt-1 text-sm text-gray-500">This folder is open to everyone.</p>
                     @else
                         @php
-                            $grouped = $this->folderDetails->permissions->groupBy('access');
+                            $grouped = $this->folderDetailsAccessSource->permissions->groupBy('access');
                             $accessGroups = [
                                 'approver' => 'Approvers (can view, edit & approve)',
                                 'editor' => 'Editors (can view & edit)',
                                 'viewer' => 'Viewers (view only)',
                             ];
                         @endphp
+                        @unless ($this->folderDetailsAccessSource->is($this->folderDetails))
+                            <p class="mt-1 text-sm text-gray-500">Follows the access list of &ldquo;{{ $this->folderDetailsAccessSource->name }}&rdquo;.</p>
+                        @endunless
                         <div class="mt-2 space-y-3">
                             @foreach ($accessGroups as $accessKey => $accessLabel)
                                 @if ($grouped->has($accessKey))
@@ -960,19 +965,19 @@
 
     {{-- Share Links Modal --}}
     @if ($this->shareLinksModel)
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeShareLinks" x-data="{ copiedId: null }">
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeShareLinks" x-data="{ copiedId: null, copiedPassword: false }">
             <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
                 <div class="flex items-center gap-2">
                     <svg class="size-5 shrink-0 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M13.19 8.688a4.5 4.5 0 011.242 7.244l-4.5 4.5a4.5 4.5 0 01-6.364-6.364l1.757-1.757m13.35-.622l1.757-1.757a4.5 4.5 0 00-6.364-6.364l-4.5 4.5a4.5 4.5 0 001.242 7.244" /></svg>
                     <h2 class="truncate text-lg font-medium text-gray-900">Share &ldquo;{{ $this->shareLinksModel->name ?? $this->shareLinksModel->original_name }}&rdquo;</h2>
                 </div>
-                <p class="mt-1 text-sm text-gray-500">Public links can be opened by anyone without signing in. Private links require signing in and are limited to people you choose.</p>
+                <p class="mt-1 text-sm text-gray-500">Links never open by themselves. Visitors must enter the link's password, or log in with an account that can already open this {{ $this->shareLinksModel instanceof \App\Models\Folder ? 'folder' : 'file' }}.</p>
 
                 <ul class="mt-4 max-h-56 space-y-2 overflow-y-auto">
                     @forelse ($this->shareLinksList as $link)
                         <li class="rounded-md bg-gray-50 p-3 text-sm" wire:key="share-link-{{ $link->id }}">
                             <div class="flex items-center justify-between gap-2">
-                                <code class="min-w-0 truncate text-xs text-gray-600">{{ route('share.show', $link->token) }}</code>
+                                <code class="min-w-0 select-all truncate text-xs text-gray-600">{{ route('share.show', $link->token) }}</code>
                                 <div class="flex shrink-0 items-center gap-2">
                                     <button
                                         type="button"
@@ -993,10 +998,10 @@
                                     'bg-amber-50 text-amber-700 ring-amber-200' => $link->isPrivate(),
                                     'bg-green-50 text-green-700 ring-green-200' => ! $link->isPrivate(),
                                 ])>
-                                    {{ $link->isPrivate() ? 'Private' : 'Public' }}
+                                    {{ $link->isPrivate() ? 'Chosen people only' : ($link->hasPassword() ? 'Password or login' : 'Login only') }}
                                 </span>
-                                @if ($link->hasPassword())
-                                    <span>Password-protected</span>
+                                @if ($link->isPrivate() && $link->hasPassword())
+                                    <span>Password also required</span>
                                 @endif
                                 @if ($link->expires_at)
                                     <span>Expires {{ $link->expires_at->diffForHumans() }}</span>
@@ -1008,6 +1013,31 @@
                                     {{ $link->authorizedUsers->isNotEmpty() ? 'Shared with: '.$link->authorizedUsers->pluck('name')->join(', ') : 'Shared with no one yet — only you and admins can open it.' }}
                                 </p>
                             @endif
+                            @if ($revealedSharePassword !== null && $revealedShareLinkId === $link->id)
+                                <div class="mt-2 rounded-md bg-amber-50 px-3 py-2 ring-1 ring-inset ring-amber-200">
+                                    <p class="flex items-center justify-between gap-2 text-sm text-gray-900">
+                                        <span>Password: <code class="select-all font-semibold">{{ $revealedSharePassword }}</code></span>
+                                        <button
+                                            type="button"
+                                            @click="copiedPassword = true; try { navigator.clipboard.writeText(@js($revealedSharePassword)) } catch (e) {} setTimeout(() => copiedPassword = false, 1200)"
+                                            class="text-xs font-medium text-primary-700 hover:text-primary-900"
+                                        >
+                                            <span x-show="! copiedPassword">Copy password</span>
+                                            <span x-show="copiedPassword" x-cloak class="text-green-600">Copied!</span>
+                                        </button>
+                                    </p>
+                                    <p class="mt-0.5 text-xs text-amber-700">Save it now. It won't be shown again.</p>
+                                </div>
+                            @elseif (! $link->isPrivate() || $link->hasPassword())
+                                <button
+                                    type="button"
+                                    wire:click="resetSharePassword({{ $link->id }})"
+                                    @if ($link->hasPassword()) wire:confirm="Create a new password? The old one will stop working immediately." @endif
+                                    class="mt-1 text-xs font-medium text-primary-700 hover:text-primary-900"
+                                >
+                                    {{ $link->hasPassword() ? 'New password' : 'Add a password' }}
+                                </button>
+                            @endif
                         </li>
                     @empty
                         <li class="text-sm text-gray-500">No share links yet.</li>
@@ -1016,21 +1046,21 @@
 
                 <form wire:submit="createShareLink" class="mt-4 space-y-3 border-t border-gray-100 pt-4" x-data="{ visibility: @entangle('newShareVisibility') }">
                     <div>
-                        <x-input-label value="Visibility" />
+                        <x-input-label value="Who can open the new link" />
                         <div class="mt-1 flex gap-4">
                             <label class="flex items-center gap-1.5 text-sm text-gray-700">
                                 <input type="radio" wire:model="newShareVisibility" value="public" class="border-gray-300 text-primary-600 focus:ring-primary-500">
-                                Public
+                                Password or login
                             </label>
                             <label class="flex items-center gap-1.5 text-sm text-gray-700">
                                 <input type="radio" wire:model="newShareVisibility" value="private" class="border-gray-300 text-primary-600 focus:ring-primary-500">
-                                Private
+                                Chosen people only
                             </label>
                         </div>
                     </div>
 
                     <div x-show="visibility === 'private'" x-cloak>
-                        <x-input-label for="newShareAuthorizedUserIds" value="Who can open this link" />
+                        <x-input-label for="newShareAuthorizedUserIds" value="Choose people" />
                         <select wire:model="newShareAuthorizedUserIds" id="newShareAuthorizedUserIds" multiple size="4" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
                             @foreach ($this->allUsers as $user)
                                 <option value="{{ $user->id }}">{{ $user->name }} ({{ $user->email }})</option>
@@ -1042,8 +1072,8 @@
 
                     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
-                            <x-input-label for="newSharePassword" value="Password (optional)" />
-                            <x-text-input wire:model="newSharePassword" id="newSharePassword" type="text" class="mt-1 block w-full" placeholder="Leave blank for none" />
+                            <x-input-label for="newSharePassword" value="Password" />
+                            <x-text-input wire:model="newSharePassword" id="newSharePassword" type="text" class="mt-1 block w-full" autocomplete="off" x-bind:placeholder="visibility === 'private' ? 'Optional extra step' : 'Blank = create one for me'" />
                             <x-input-error :messages="$errors->get('newSharePassword')" class="mt-1" />
                         </div>
                         <div>

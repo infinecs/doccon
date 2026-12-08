@@ -76,22 +76,62 @@ class Folder extends Model
     }
 
     /**
-     * A folder with no explicit permissions configured is open to everyone.
+     * The folder whose access list applies here: this folder if it has its own list,
+     * otherwise the nearest ancestor that has one. Null means open to everyone.
+     */
+    public function accessSource(): ?Folder
+    {
+        $folder = $this;
+
+        while ($folder !== null && ! $folder->permissions()->exists()) {
+            $folder = $folder->parent;
+        }
+
+        return $folder;
+    }
+
+    /**
+     * Restricted either by its own access list or by one inherited from a parent folder.
      */
     public function isRestricted(): bool
     {
-        return $this->permissions()->exists();
+        return $this->accessSource() !== null;
+    }
+
+    /**
+     * Whether the user owns this folder, or a parent folder whose access list it follows.
+     */
+    protected function isOwnedWithinAccessSource(User $user, Folder $source): bool
+    {
+        $folder = $this;
+
+        while ($folder !== null) {
+            if ($folder->user_id === $user->id) {
+                return true;
+            }
+
+            $folder = $folder->is($source) ? null : $folder->parent;
+        }
+
+        return false;
     }
 
     /**
      * The highest access level this user holds on the folder, from either a direct
-     * grant or a grant to any team they belong to. Null if they have no grant at all.
+     * grant or a grant to any team they belong to, on whichever access list applies
+     * here (see accessSource). Null if they have no grant at all.
      */
     public function effectiveAccessLevel(User $user): ?string
     {
+        $source = $this->accessSource();
+
+        if ($source === null) {
+            return null;
+        }
+
         $teamIds = $user->teams()->pluck('teams.id');
 
-        $levels = $this->permissions()
+        $levels = $source->permissions()
             ->where(function ($query) use ($user, $teamIds) {
                 $query->where('user_id', $user->id);
 
@@ -118,7 +158,9 @@ class Folder extends Model
             return true;
         }
 
-        if (! $this->isRestricted()) {
+        $source = $this->accessSource();
+
+        if ($source === null || $this->isOwnedWithinAccessSource($user, $source)) {
             return true;
         }
 
@@ -135,7 +177,9 @@ class Folder extends Model
             return true;
         }
 
-        if (! $this->isRestricted()) {
+        $source = $this->accessSource();
+
+        if ($source === null || $this->isOwnedWithinAccessSource($user, $source)) {
             return true;
         }
 
@@ -164,7 +208,7 @@ class Folder extends Model
             return true;
         }
 
-        if ($this->approvers()->exists()) {
+        if ($this->accessSource()?->approvers()->exists()) {
             return $this->effectiveAccessLevel($user) === FolderPermission::ACCESS_APPROVER && $user->isManager();
         }
 

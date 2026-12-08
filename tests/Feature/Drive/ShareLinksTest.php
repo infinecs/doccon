@@ -5,6 +5,7 @@ namespace Tests\Feature\Drive;
 use App\Livewire\Drive\Index as DriveIndex;
 use App\Models\Document;
 use App\Models\Folder;
+use App\Models\FolderPermission;
 use App\Models\ShareLink;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,17 +53,160 @@ class ShareLinksTest extends TestCase
         $this->assertDatabaseCount('share_links', 0);
     }
 
-    public function test_a_public_visitor_can_view_and_download_an_approved_document_via_a_valid_link(): void
+    public function test_a_link_without_a_password_never_opens_for_a_guest(): void
     {
         $owner = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         Storage::disk('local')->put($document->path, 'file contents');
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
 
-        $this->get(route('share.show', $link->token))->assertOk()->assertSee($document->original_name);
-        $this->get(route('share.download', $link->token))->assertOk();
+        $this->get(route('share.show', $link->token))
+            ->assertViewIs('share.password')
+            ->assertSee('Log in to your account')
+            ->assertDontSee('Unlock')
+            ->assertDontSee($document->original_name);
+        $this->get(route('share.download', $link->token))->assertRedirect(route('share.show', $link->token));
+        $this->post(route('share.unlock', $link->token), ['password' => 'anything'])->assertSessionHasErrors('password');
+
+        $this->assertSame(0, $link->fresh()->access_count);
+    }
+
+    public function test_a_signed_in_user_who_can_open_the_file_does_not_need_the_password(): void
+    {
+        $owner = User::factory()->create();
+        $colleague = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+        Storage::disk('local')->put($document->path, 'file contents');
+        $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+        $link->generatePassword();
+        $link->save();
+
+        $this->actingAs($colleague)->get(route('share.show', $link->token))->assertViewIs('share.show')->assertSee($document->original_name);
+        $this->actingAs($colleague)->get(route('share.download', $link->token))->assertOk();
 
         $this->assertSame(1, $link->fresh()->access_count);
+    }
+
+    public function test_a_signed_in_user_without_access_still_needs_the_password(): void
+    {
+        $owner = User::factory()->create();
+        $member = User::factory()->create();
+        $stranger = User::factory()->create();
+        $folder = Folder::factory()->for($owner)->create();
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $member->id, 'access' => 'viewer']);
+        $document = Document::factory()->for($folder)->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+        Storage::disk('local')->put($document->path, 'file contents');
+        $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+        $password = $link->generatePassword();
+        $link->save();
+
+        $this->actingAs($stranger)->get(route('share.show', $link->token))->assertViewIs('share.password')->assertDontSee($document->original_name);
+        $this->actingAs($stranger)->get(route('share.download', $link->token))->assertRedirect(route('share.show', $link->token));
+
+        $this->actingAs($stranger)->post(route('share.unlock', $link->token), ['password' => $password]);
+        $this->actingAs($stranger)->get(route('share.download', $link->token))->assertOk();
+    }
+
+    public function test_choosing_to_log_in_brings_the_visitor_back_to_the_link(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+        $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+
+        $this->get(route('share.show', $link->token))->assertSessionHas('url.intended', route('share.show', $link->token));
+    }
+
+    public function test_a_new_password_locks_out_visitors_who_used_the_old_one(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+        $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+        $old = $link->generatePassword();
+        $link->save();
+
+        $this->post(route('share.unlock', $link->token), ['password' => $old]);
+        $this->get(route('share.show', $link->token))->assertViewIs('share.show');
+
+        $link->generatePassword();
+        $link->save();
+
+        $this->get(route('share.show', $link->token))->assertViewIs('share.password');
+    }
+
+    public function test_password_guessing_is_rate_limited(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+        $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+        $password = $link->generatePassword();
+        $link->save();
+
+        foreach (range(1, 5) as $attempt) {
+            $this->post(route('share.unlock', $link->token), ['password' => 'wrong']);
+        }
+
+        $this->post(route('share.unlock', $link->token), ['password' => $password])->assertSessionHasErrors('password');
+        $this->get(route('share.show', $link->token))->assertViewIs('share.password');
+    }
+
+    public function test_only_the_owner_or_an_admin_can_reset_a_link_password(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+        $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+
+        Livewire::actingAs(User::factory()->create())->test(DriveIndex::class)->call('resetSharePassword', $link->id)->assertForbidden();
+        $this->assertFalse($link->fresh()->hasPassword());
+
+        $component = Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openShareLinks', "document-{$document->id}")
+            ->call('resetSharePassword', $link->id);
+
+        $this->assertTrue($link->fresh()->verifyPassword($component->get('revealedSharePassword')));
+    }
+
+    public function test_a_link_created_without_typing_a_password_gets_a_generated_one(): void
+    {
+        $owner = User::factory()->create();
+        $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
+
+        $component = Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openShareLinks', "document-{$document->id}")
+            ->call('createShareLink')
+            ->assertHasNoErrors();
+
+        $password = $component->get('revealedSharePassword');
+        $component->assertSee($password);
+        $this->assertTrue(ShareLink::sole()->verifyPassword($password));
+
+        $component->call('closeShareLinks')->assertSet('revealedSharePassword', null);
+    }
+
+    public function test_a_shared_folder_leaves_out_subfolders_the_sharer_cannot_open(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $folder = Folder::factory()->for($owner)->create(['name' => 'Shared']);
+        $open = Folder::factory()->for($other)->create(['name' => 'Open', 'parent_id' => $folder->id]);
+        $locked = Folder::factory()->for($other)->create(['name' => 'Locked', 'parent_id' => $folder->id]);
+        FolderPermission::create(['folder_id' => $locked->id, 'user_id' => $other->id, 'access' => 'viewer']);
+
+        foreach ([[$open, 'ok.txt'], [$locked, 'secret.txt']] as [$in, $name]) {
+            $document = Document::factory()->for($in)->for($other)->create(['original_name' => $name, 'status' => Document::STATUS_APPROVED]);
+            Storage::disk('local')->put($document->path, $name);
+        }
+
+        $link = ShareLink::create(['folder_id' => $folder->id, 'created_by' => $owner->id]);
+        $response = $this->actingAs($owner)->get(route('share.download', $link->token))->assertOk();
+
+        $zip = new \ZipArchive;
+        $zip->open($response->getFile()->getPathname());
+        $this->assertNotFalse($zip->locateName('Shared/Open/ok.txt'));
+        $this->assertFalse($zip->locateName('Shared/Locked/secret.txt'));
+        $zip->close();
+        @unlink($response->getFile()->getPathname());
     }
 
     public function test_a_pending_documents_share_link_is_gone(): void
@@ -93,7 +237,7 @@ class ShareLinksTest extends TestCase
         $link->forceFill(['password_hash' => Hash::make('letmein')])->save();
 
         $this->get(route('share.show', $link->token))->assertViewIs('share.password');
-        $this->get(route('share.download', $link->token))->assertForbidden();
+        $this->get(route('share.download', $link->token))->assertRedirect(route('share.show', $link->token));
 
         $this->post(route('share.unlock', $link->token), ['password' => 'wrong'])->assertSessionHasErrors('password');
 
@@ -113,8 +257,8 @@ class ShareLinksTest extends TestCase
 
         $link = ShareLink::create(['folder_id' => $folder->id, 'created_by' => $owner->id]);
 
-        $this->get(route('share.show', $link->token))->assertOk()->assertSee('approved.txt')->assertDontSee('pending.txt');
-        $this->get(route('share.download', $link->token))->assertOk();
+        $this->actingAs($owner)->get(route('share.show', $link->token))->assertOk()->assertSee('approved.txt')->assertDontSee('pending.txt');
+        $this->actingAs($owner)->get(route('share.download', $link->token))->assertOk();
     }
 
     public function test_copy_share_link_creates_one_when_none_exists_and_dispatches_the_url(): void
@@ -125,16 +269,20 @@ class ShareLinksTest extends TestCase
         Livewire::actingAs($owner)
             ->test(DriveIndex::class)
             ->call('copyShareLink', "document-{$document->id}")
-            ->assertDispatched('share-link-copied');
+            ->assertDispatched('share-link-copied')
+            ->assertSet('shareLinksKey', "document-{$document->id}")
+            ->assertNotSet('revealedSharePassword', null);
 
-        $this->assertDatabaseCount('share_links', 1);
+        $this->assertTrue(ShareLink::sole()->hasPassword());
     }
 
-    public function test_copy_share_link_reuses_an_existing_simple_link_instead_of_creating_another(): void
+    public function test_copy_share_link_reuses_the_persons_own_working_link_instead_of_creating_another(): void
     {
         $owner = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $existing = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+        $existing->generatePassword();
+        $existing->save();
 
         Livewire::actingAs($owner)
             ->test(DriveIndex::class)
@@ -145,23 +293,25 @@ class ShareLinksTest extends TestCase
         $this->assertSame($existing->id, ShareLink::sole()->id);
     }
 
-    public function test_copy_share_link_skips_password_protected_or_expired_links_and_creates_a_fresh_one(): void
+    public function test_copy_share_link_skips_links_without_a_password_made_by_others_or_expired(): void
     {
         $owner = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
-        $protected = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
-        $protected->forceFill(['password_hash' => Hash::make('secret')])->save();
+        ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
+
+        $someoneElses = ShareLink::create(['document_id' => $document->id, 'created_by' => User::factory()->admin()->create()->id]);
+        $someoneElses->forceFill(['password_hash' => Hash::make('secret')])->save();
 
         $expired = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
-        $expired->forceFill(['expires_at' => now()->subDay()])->save();
+        $expired->forceFill(['password_hash' => Hash::make('secret'), 'expires_at' => now()->subDay()])->save();
 
         Livewire::actingAs($owner)
             ->test(DriveIndex::class)
             ->call('copyShareLink', "document-{$document->id}")
             ->assertDispatched('share-link-copied');
 
-        $this->assertDatabaseCount('share_links', 3);
+        $this->assertDatabaseCount('share_links', 4);
     }
 
     public function test_a_non_owner_cannot_copy_create_a_share_link(): void
