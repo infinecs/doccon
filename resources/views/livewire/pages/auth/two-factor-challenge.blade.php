@@ -66,7 +66,7 @@ new #[Layout('layouts.guest')] class extends Component
         Session::forget(['login.id', 'login.remember']);
         Session::regenerate();
 
-        $this->redirectIntended(default: route('drive.index', absolute: false), navigate: true);
+        $this->redirectIntended(default: route('drive.index'), navigate: true);
     }
 
     protected function ensureIsNotRateLimited(): void

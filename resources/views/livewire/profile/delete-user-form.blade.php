@@ -27,7 +27,7 @@ new class extends Component
 
         tap($user, $logout(...))->delete();
 
-        $this->redirect('/', navigate: true);
+        $this->redirect(url('/'), navigate: true);
     }
 }; ?>
 

@@ -24,7 +24,7 @@ Route::get('s/{token}/download', [ShareController::class, 'download'])->name('sh
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // The dashboard was removed; this keeps old bookmarks working.
-    Route::redirect('dashboard', '/drive');
+    Route::get('dashboard', fn () => redirect()->route('drive.index'));
 
     Route::get('drive', DriveIndex::class)->name('drive.index');
     Route::get('drive/approvals', Approvals::class)->name('drive.approvals');

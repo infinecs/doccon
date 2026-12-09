@@ -19,7 +19,7 @@
     <body class="font-sans text-gray-900 antialiased">
         <div class="min-h-screen flex flex-col sm:justify-center items-center pt-6 sm:pt-0 bg-gradient-to-b from-primary-900 to-primary-950">
             <div>
-                <a href="/" wire:navigate>
+                <a href="{{ url('/') }}" wire:navigate>
                     <img src="{{ asset('images/logo-white.png') }}" alt="{{ config('app.name') }}" class="h-14 w-auto">
                 </a>
             </div>

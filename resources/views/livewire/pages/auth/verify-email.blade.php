@@ -14,7 +14,7 @@ new #[Layout('layouts.guest')] class extends Component
     public function sendVerification(): void
     {
         if (Auth::user()->hasVerifiedEmail()) {
-            $this->redirectIntended(default: route('drive.index', absolute: false), navigate: true);
+            $this->redirectIntended(default: route('drive.index'), navigate: true);
 
             return;
         }
@@ -31,7 +31,7 @@ new #[Layout('layouts.guest')] class extends Component
     {
         $logout();
 
-        $this->redirect('/', navigate: true);
+        $this->redirect(url('/'), navigate: true);
     }
 }; ?>
 

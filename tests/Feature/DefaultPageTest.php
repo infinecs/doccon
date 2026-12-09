@@ -15,7 +15,7 @@ class DefaultPageTest extends TestCase
         $this->actingAs(User::factory()->create());
 
         $this->get('/')->assertRedirect(route('drive.index'));
-        $this->get('/dashboard')->assertRedirect('/drive');
+        $this->get('/dashboard')->assertRedirect(route('drive.index'));
         $this->get('/drive')->assertOk()->assertDontSee('Dashboard');
     }
 }
