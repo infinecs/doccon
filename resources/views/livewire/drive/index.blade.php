@@ -1159,7 +1159,7 @@
                 </div>
                 <p class="mt-1 text-sm text-gray-500">Links never open by themselves. Visitors must enter the link's password, or log in with an account that can already open this {{ $this->shareLinksModel instanceof \App\Models\Folder ? 'folder' : 'file' }}.</p>
 
-                <ul class="mt-4 max-h-56 space-y-2 overflow-y-auto">
+                <ul class="mt-4 max-h-80 space-y-2 overflow-y-auto">
                     @forelse ($this->shareLinksList as $link)
                         <li class="rounded-md bg-gray-50 p-3 text-sm" wire:key="share-link-{{ $link->id }}">
                             <div class="flex items-center justify-between gap-2">
@@ -1189,6 +1189,9 @@
                                 @if ($link->isPrivate() && $link->hasPassword())
                                     <span>Password also required</span>
                                 @endif
+                                @if ($link->password_changed_at && ! $link->passwordIsOld())
+                                    <span>Password set {{ $link->password_changed_at->diffForHumans() }}</span>
+                                @endif
                                 @if ($link->expires_at)
                                     <span>Expires {{ $link->expires_at->diffForHumans() }}</span>
                                 @endif
@@ -1199,30 +1202,60 @@
                                     {{ $link->authorizedUsers->isNotEmpty() ? 'Shared with: '.$link->authorizedUsers->pluck('name')->join(', ') : 'Shared with no one yet — only you and admins can open it.' }}
                                 </p>
                             @endif
+                            @if ($link->passwordIsOld())
+                                <div class="mt-2 flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800 ring-1 ring-inset ring-amber-200">
+                                    <svg class="mt-px size-4 shrink-0 text-amber-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" /></svg>
+                                    <p class="min-w-0 flex-1">
+                                        <span class="font-medium">{{ $link->password_changed_at ? 'This password was set '.$link->password_changed_at->diffForHumans().'.' : 'This password is old.' }}</span>
+                                        We advise changing it every {{ \App\Models\ShareLink::PASSWORD_MAX_AGE_DAYS }} days, and whenever someone who knows it no longer needs access.
+                                    </p>
+                                    <button
+                                        type="button"
+                                        wire:click="resetSharePassword({{ $link->id }})"
+                                        wire:confirm="Create a new password? The old one will stop working immediately."
+                                        class="shrink-0 font-medium text-amber-900 underline hover:text-amber-950"
+                                    >
+                                        Change now
+                                    </button>
+                                </div>
+                            @endif
                             @if ($revealedSharePassword !== null && $revealedShareLinkId === $link->id)
-                                <div class="mt-2 rounded-md bg-amber-50 px-3 py-2 ring-1 ring-inset ring-amber-200">
+                                <div class="mt-2 rounded-md bg-white px-3 py-2 ring-1 ring-inset ring-gray-200">
                                     <p class="flex items-center justify-between gap-2 text-sm text-gray-900">
                                         <span>Password: <code class="select-all font-semibold">{{ $revealedSharePassword }}</code></span>
-                                        <button
-                                            type="button"
-                                            @click="copiedPassword = true; try { navigator.clipboard.writeText(@js($revealedSharePassword)) } catch (e) {} setTimeout(() => copiedPassword = false, 1200)"
-                                            class="text-xs font-medium text-primary-700 hover:text-primary-900"
-                                        >
-                                            <span x-show="! copiedPassword">Copy password</span>
-                                            <span x-show="copiedPassword" x-cloak class="text-green-600">Copied!</span>
-                                        </button>
+                                        <span class="flex shrink-0 items-center gap-3">
+                                            <button
+                                                type="button"
+                                                @click="copiedPassword = true; try { navigator.clipboard.writeText(@js($revealedSharePassword)) } catch (e) {} setTimeout(() => copiedPassword = false, 1200)"
+                                                class="text-xs font-medium text-primary-700 hover:text-primary-900"
+                                            >
+                                                <span x-show="! copiedPassword">Copy password</span>
+                                                <span x-show="copiedPassword" x-cloak class="text-green-600">Copied!</span>
+                                            </button>
+                                            <button type="button" wire:click="hideSharePassword" class="text-xs font-medium text-gray-500 hover:text-gray-700">Hide</button>
+                                        </span>
                                     </p>
-                                    <p class="mt-0.5 text-xs text-amber-700">Save it now. It won't be shown again.</p>
+                                    <p class="mt-0.5 text-xs text-gray-500">Send it separately from the link, for example in a different message.</p>
                                 </div>
-                            @elseif (! $link->isPrivate() || $link->hasPassword())
-                                <button
-                                    type="button"
-                                    wire:click="resetSharePassword({{ $link->id }})"
-                                    @if ($link->hasPassword()) wire:confirm="Create a new password? The old one will stop working immediately." @endif
-                                    class="mt-1 text-xs font-medium text-primary-700 hover:text-primary-900"
-                                >
-                                    {{ $link->hasPassword() ? 'New password' : 'Add a password' }}
-                                </button>
+                            @endif
+                            @if (! $link->isPrivate() || $link->hasPassword())
+                                <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+                                    @if ($link->canShowPassword() && $revealedShareLinkId !== $link->id)
+                                        <button type="button" wire:click="showSharePassword({{ $link->id }})" class="font-medium text-primary-700 hover:text-primary-900">
+                                            Show password
+                                        </button>
+                                    @elseif ($link->hasPassword() && ! $link->canShowPassword())
+                                        <span class="text-gray-400" title="This password was set before passwords could be shown again. Make a new one to be able to see it here.">Password can't be shown</span>
+                                    @endif
+                                    <button
+                                        type="button"
+                                        wire:click="resetSharePassword({{ $link->id }})"
+                                        @if ($link->hasPassword()) wire:confirm="Create a new password? The old one will stop working immediately." @endif
+                                        class="font-medium text-primary-700 hover:text-primary-900"
+                                    >
+                                        {{ $link->hasPassword() ? 'New password' : 'Add a password' }}
+                                    </button>
+                                </div>
                             @endif
                         </li>
                     @empty

@@ -23,7 +23,6 @@ use App\Services\ContentIndexer;
 use App\Services\DocumentVersioning;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -83,7 +82,7 @@ class Index extends Component
 
     public string $newSharePassword = '';
 
-    /** A just-generated share password, shown once because only its hash is stored. */
+    /** The share password currently shown in the share window, for revealedShareLinkId. */
     public ?string $revealedSharePassword = null;
 
     public ?int $revealedShareLinkId = null;
@@ -1652,6 +1651,25 @@ class Index extends Component
         $this->revealedSharePassword = $password;
     }
 
+    /** Show a link's current password again, to whoever may manage the link. */
+    public function showSharePassword(int $id): void
+    {
+        $link = ShareLink::findOrFail($id);
+        $model = $link->document_id ? $link->document : $link->folder;
+        abort_unless($model, 404);
+        Gate::authorize('share', $model);
+
+        $password = $link->currentPassword();
+        abort_if($password === null, 404);
+
+        $this->revealSharePassword($link, $password);
+    }
+
+    public function hideSharePassword(): void
+    {
+        $this->reset('revealedSharePassword', 'revealedShareLinkId');
+    }
+
     /**
      * Give a link a new generated password, e.g. because the old one was lost. The old
      * password stops working, including for visitors who already entered it.
@@ -1736,7 +1754,7 @@ class Index extends Component
         $generatedPassword = null;
 
         if (filled($data['newSharePassword'])) {
-            $link->forceFill(['password_hash' => Hash::make($data['newSharePassword'])]);
+            $link->setPassword($data['newSharePassword']);
         } elseif (! $link->isPrivate()) {
             $generatedPassword = $link->generatePassword();
         }

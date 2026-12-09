@@ -87,8 +87,8 @@ new class extends Component
 
 <section>
     <header>
-        <h2 class="text-lg font-medium text-gray-900">{{ __('Browser sessions') }}</h2>
-        <p class="mt-1 text-sm text-gray-600">{{ __('Manage and log out your active sessions on other browsers and devices.') }}</p>
+        <h2 class="text-base font-semibold text-gray-900">{{ __('Browser sessions') }}</h2>
+        <p class="mt-1 text-sm text-gray-500">{{ __('Manage and log out your active sessions on other browsers and devices.') }}</p>
     </header>
 
     <div class="mt-6">

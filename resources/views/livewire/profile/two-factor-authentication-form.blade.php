@@ -111,8 +111,8 @@ new class extends Component
 
 <section>
     <header>
-        <h2 class="text-lg font-medium text-gray-900">{{ __('Two-factor authentication') }}</h2>
-        <p class="mt-1 text-sm text-gray-600">{{ __('Require a code from an authenticator app in addition to your password.') }}</p>
+        <h2 class="text-base font-semibold text-gray-900">{{ __('Two-factor authentication') }}</h2>
+        <p class="mt-1 text-sm text-gray-500">{{ __('Require a code from an authenticator app in addition to your password.') }}</p>
     </header>
 
     <div class="mt-6">

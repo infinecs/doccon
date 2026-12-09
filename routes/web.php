@@ -21,6 +21,8 @@ Route::view('profile', 'profile')
 Route::get('s/{token}', [ShareController::class, 'show'])->name('share.show');
 Route::post('s/{token}/unlock', [ShareController::class, 'unlock'])->name('share.unlock');
 Route::get('s/{token}/download', [ShareController::class, 'download'])->name('share.download');
+Route::get('s/{token}/files/{document}', [ShareController::class, 'viewFile'])->whereNumber('document')->name('share.files.view');
+Route::get('s/{token}/files/{document}/download', [ShareController::class, 'downloadFile'])->whereNumber('document')->name('share.files.download');
 
 Route::middleware(['auth', 'verified'])->group(function () {
     // The dashboard was removed; this keeps old bookmarks working.

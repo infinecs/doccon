@@ -434,4 +434,222 @@ class ShareLinksTest extends TestCase
         $this->assertDatabaseMissing('share_links', ['id' => $link->id]);
         $this->get(route('share.show', $link->token))->assertNotFound();
     }
+
+    public function test_the_owner_can_see_a_folder_links_current_password_again(): void
+    {
+        $owner = User::factory()->create();
+        $folder = Folder::factory()->for($owner)->create();
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openShareLinks', "folder-{$folder->id}")
+            ->set('newSharePassword', 'typed-password-1')
+            ->call('createShareLink')
+            ->assertHasNoErrors();
+
+        $link = ShareLink::sole();
+        $this->assertNotSame('typed-password-1', $link->getRawOriginal('password_encrypted'));
+        $this->assertArrayNotHasKey('password_encrypted', $link->toArray());
+        $this->assertNotNull($link->password_changed_at);
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openShareLinks', "folder-{$folder->id}")
+            ->assertDontSee('typed-password-1')
+            ->assertSee('Show password')
+            ->call('showSharePassword', $link->id)
+            ->assertSet('revealedSharePassword', 'typed-password-1')
+            ->assertSee('typed-password-1')
+            ->call('hideSharePassword')
+            ->assertSet('revealedSharePassword', null)
+            ->assertDontSee('typed-password-1');
+    }
+
+    public function test_someone_who_cannot_share_the_folder_cannot_see_its_password(): void
+    {
+        $owner = User::factory()->create();
+        $folder = Folder::factory()->for($owner)->create();
+        $link = new ShareLink(['folder_id' => $folder->id, 'created_by' => $owner->id]);
+        $link->generatePassword();
+        $link->save();
+
+        Livewire::actingAs(User::factory()->create())
+            ->test(DriveIndex::class)
+            ->call('showSharePassword', $link->id)
+            ->assertForbidden();
+    }
+
+    public function test_a_password_set_before_copies_were_kept_cannot_be_shown(): void
+    {
+        $owner = User::factory()->create();
+        $folder = Folder::factory()->for($owner)->create();
+        $link = ShareLink::create(['folder_id' => $folder->id, 'created_by' => $owner->id]);
+        $link->forceFill(['password_hash' => Hash::make('old-password'), 'password_changed_at' => now()])->save();
+
+        $this->assertNull($link->fresh()->currentPassword());
+
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openShareLinks', "folder-{$folder->id}")
+            ->assertSee("Password can't be shown", false)
+            ->assertDontSee('Show password')
+            ->call('showSharePassword', $link->id)
+            ->assertNotFound();
+    }
+
+    public function test_an_old_password_comes_with_advice_to_change_it(): void
+    {
+        $owner = User::factory()->create();
+        $folder = Folder::factory()->for($owner)->create();
+        $link = new ShareLink(['folder_id' => $folder->id, 'created_by' => $owner->id]);
+        $link->generatePassword();
+        $link->save();
+
+        $component = Livewire::actingAs($owner)
+            ->test(DriveIndex::class)
+            ->call('openShareLinks', "folder-{$folder->id}")
+            ->assertDontSee('We advise changing it');
+
+        $this->travel(ShareLink::PASSWORD_MAX_AGE_DAYS + 1)->days();
+
+        $this->assertTrue($link->fresh()->passwordIsOld());
+        $component->call('openShareLinks', "folder-{$folder->id}")
+            ->assertSee('We advise changing it')
+            ->assertSee('Change now')
+            ->call('resetSharePassword', $link->id)
+            ->assertDontSee('We advise changing it');
+
+        $this->assertFalse($link->fresh()->passwordIsOld());
+    }
+
+    /**
+     * ISO (shared) > Procedures (open) > Forms (open), and ISO > HR (own access list).
+     *
+     * @return array{0: ShareLink, 1: array<string, Folder>, 2: array<string, Document>}
+     */
+    protected function sharedIsoFolder(): array
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $iso = Folder::factory()->for($owner)->create(['name' => 'ISO']);
+        $procedures = Folder::factory()->for($owner)->create(['name' => 'Procedures', 'parent_id' => $iso->id]);
+        $forms = Folder::factory()->for($owner)->create(['name' => 'Forms', 'parent_id' => $procedures->id]);
+        $hr = Folder::factory()->for($other)->create(['name' => 'HR', 'parent_id' => $iso->id]);
+        FolderPermission::create(['folder_id' => $hr->id, 'user_id' => $other->id, 'access' => 'viewer']);
+
+        $documents = [];
+        foreach ([
+            'manual' => [$iso, 'Quality manual.pdf', 'application/pdf', Document::STATUS_APPROVED],
+            'procedure' => [$procedures, 'SOP-01.txt', 'text/plain', Document::STATUS_APPROVED],
+            'page' => [$procedures, 'notes.html', 'text/html', Document::STATUS_APPROVED],
+            'draft' => [$procedures, 'draft.txt', 'text/plain', Document::STATUS_PENDING],
+            'form' => [$forms, 'Form-A.docx', Document::MIME_DOCX, Document::STATUS_APPROVED],
+            'salary' => [$hr, 'salaries.txt', 'text/plain', Document::STATUS_APPROVED],
+        ] as $key => [$folder, $name, $mime, $status]) {
+            $documents[$key] = Document::factory()->for($folder)->for($folder->user)->create([
+                'original_name' => $name, 'mime_type' => $mime, 'status' => $status,
+            ]);
+            Storage::disk('local')->put($documents[$key]->path, "contents of {$name}");
+        }
+
+        $link = new ShareLink(['folder_id' => $iso->id, 'created_by' => $owner->id]);
+        $link->setPassword('iso-password');
+        $link->save();
+
+        return [$link, compact('iso', 'procedures', 'forms', 'hr'), $documents];
+    }
+
+    public function test_a_visitor_with_the_password_can_browse_into_subfolders(): void
+    {
+        [$link, $folders] = $this->sharedIsoFolder();
+
+        $this->get(route('share.show', $link->token))->assertViewIs('share.password');
+        $this->post(route('share.unlock', $link->token), ['password' => 'iso-password']);
+
+        $this->get(route('share.show', $link->token))
+            ->assertOk()
+            ->assertViewIs('share.folder')
+            ->assertSee('Quality manual.pdf')
+            ->assertSee('Procedures')
+            ->assertDontSee('HR')
+            ->assertDontSee('SOP-01.txt')
+            ->assertSee('Download all');
+
+        $this->get(route('share.show', [$link->token, 'folder' => $folders['procedures']->id]))
+            ->assertOk()
+            ->assertSee(['ISO', 'Procedures', 'Forms', 'SOP-01.txt'])
+            ->assertDontSee('draft.txt')
+            ->assertSee('Download folder');
+
+        $this->get(route('share.show', [$link->token, 'folder' => $folders['forms']->id]))
+            ->assertOk()
+            ->assertSee('Form-A.docx');
+    }
+
+    public function test_folders_outside_the_share_or_closed_to_the_sharer_cannot_be_opened(): void
+    {
+        [$link, $folders] = $this->sharedIsoFolder();
+        $elsewhere = Folder::factory()->create(['name' => 'Elsewhere']);
+        $this->post(route('share.unlock', $link->token), ['password' => 'iso-password']);
+
+        $this->get(route('share.show', [$link->token, 'folder' => $folders['hr']->id]))->assertNotFound();
+        $this->get(route('share.show', [$link->token, 'folder' => $elsewhere->id]))->assertNotFound();
+        $this->get(route('share.download', [$link->token, 'folder' => $folders['hr']->id]))->assertNotFound();
+    }
+
+    public function test_files_in_a_shared_folder_can_be_viewed_or_downloaded_one_by_one(): void
+    {
+        [$link, , $documents] = $this->sharedIsoFolder();
+        $this->post(route('share.unlock', $link->token), ['password' => 'iso-password']);
+
+        $view = $this->get(route('share.files.view', [$link->token, $documents['procedure']->id]))->assertOk();
+        $this->assertStringContainsString('inline', $view->headers->get('Content-Disposition'));
+        $this->assertSame(1, $link->fresh()->access_count);
+
+        // HTML is shown as plain text, never run on this site.
+        $page = $this->get(route('share.files.view', [$link->token, $documents['page']->id]))->assertOk();
+        $this->assertStringStartsWith('text/plain', $page->headers->get('Content-Type'));
+        $this->assertSame('nosniff', $page->headers->get('X-Content-Type-Options'));
+
+        // Word files can't be shown in the browser, so they download.
+        $this->get(route('share.files.view', [$link->token, $documents['form']->id]))
+            ->assertRedirect(route('share.files.download', [$link->token, $documents['form']->id]));
+        $download = $this->get(route('share.files.download', [$link->token, $documents['form']->id]))->assertOk();
+        $this->assertStringContainsString('attachment', $download->headers->get('Content-Disposition'));
+    }
+
+    public function test_files_that_are_not_part_of_the_share_cannot_be_opened(): void
+    {
+        [$link, , $documents] = $this->sharedIsoFolder();
+        $outside = Document::factory()->create(['status' => Document::STATUS_APPROVED]);
+        Storage::disk('local')->put($outside->path, 'outside');
+
+        // Not unlocked yet.
+        $this->get(route('share.files.view', [$link->token, $documents['manual']->id]))->assertRedirect(route('share.show', $link->token));
+        $this->get(route('share.files.download', [$link->token, $documents['manual']->id]))->assertRedirect(route('share.show', $link->token));
+
+        $this->post(route('share.unlock', $link->token), ['password' => 'iso-password']);
+
+        foreach (['salary', 'draft'] as $key) {
+            $this->get(route('share.files.download', [$link->token, $documents[$key]->id]))->assertNotFound();
+        }
+        $this->get(route('share.files.download', [$link->token, $outside->id]))->assertNotFound();
+        $this->get(route('share.files.view', [$link->token, $outside->id]))->assertNotFound();
+    }
+
+    public function test_a_subfolder_can_be_downloaded_as_a_zip(): void
+    {
+        [$link, $folders] = $this->sharedIsoFolder();
+        $this->post(route('share.unlock', $link->token), ['password' => 'iso-password']);
+
+        $response = $this->get(route('share.download', [$link->token, 'folder' => $folders['procedures']->id]))->assertOk();
+
+        $zip = new \ZipArchive;
+        $zip->open($response->getFile()->getPathname());
+        $this->assertNotFalse($zip->locateName('Procedures/SOP-01.txt'));
+        $this->assertNotFalse($zip->locateName('Procedures/Forms/Form-A.docx'));
+        $this->assertFalse($zip->locateName('Procedures/draft.txt'));
+        $zip->close();
+        @unlink($response->getFile()->getPathname());
+    }
 }

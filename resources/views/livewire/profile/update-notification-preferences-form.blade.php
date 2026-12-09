@@ -41,8 +41,8 @@ new class extends Component
 
 <section>
     <header>
-        <h2 class="text-lg font-medium text-gray-900">{{ __('Email notifications') }}</h2>
-        <p class="mt-1 text-sm text-gray-600">{{ __('Choose which events send you an email. In-app notifications are always on.') }}</p>
+        <h2 class="text-base font-semibold text-gray-900">{{ __('Email notifications') }}</h2>
+        <p class="mt-1 text-sm text-gray-500">{{ __('Choose which events send you an email. In-app notifications are always on.') }}</p>
     </header>
 
     <form wire:submit="updateNotificationPreferences" class="mt-6 space-y-4">

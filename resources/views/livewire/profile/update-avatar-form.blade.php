@@ -47,8 +47,8 @@ new class extends Component
 
 <section>
     <header>
-        <h2 class="text-lg font-medium text-gray-900">{{ __('Profile photo') }}</h2>
-        <p class="mt-1 text-sm text-gray-600">{{ __('Shown across the app next to your name.') }}</p>
+        <h2 class="text-base font-semibold text-gray-900">{{ __('Profile photo') }}</h2>
+        <p class="mt-1 text-sm text-gray-500">{{ __('Shown across the app next to your name.') }}</p>
     </header>
 
     <div class="mt-6 flex items-center gap-5" x-data="{ preview: null }">
