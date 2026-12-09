@@ -21,10 +21,15 @@
             menu: { open: false, copied: false, x: 0, y: 0, item: { can: [] } },
             selectedBefore: null,
             dropTarget: null,
+            openedAt: 0,
+            newFolderSent: false,
+            uploadSent: false,
+            uploadError: false,
             findItem(key) {
                 return JSON.parse(this.$refs.items.dataset.items)[key];
             },
             clickItem(event, key) {
+                if (this.justOpened() || event.target.closest('a, button, input')) return;
                 if (event.detail < 2) {
                     this.selectedBefore = [...$wire.selected];
                     this.toggleSelected(key);
@@ -33,6 +38,11 @@
                 // The first click of a double-click already selected the item, so undo that before opening.
                 if (this.selectedBefore) $wire.selected = this.selectedBefore;
                 this.selectedBefore = null;
+                this.openItem(key);
+            },
+            openItem(key) {
+                if (this.justOpened()) return;
+                this.openedAt = Date.now();
                 const item = this.findItem(key);
                 if (item.type === 'folder') {
                     $wire.openFolder(item.id);
@@ -41,6 +51,26 @@
                 } else {
                     window.location.href = item.url;
                 }
+            },
+            justOpened() {
+                // Double-clicking a name must not also click whatever the new folder shows in its place.
+                return Date.now() - this.openedAt < 500;
+            },
+            openNewFolder() {
+                this.newFolderSent = false;
+                $wire.newFolderName = '';
+                $wire.showNewFolderModal = true;
+                // x-show reveals the window a moment later, and a hidden field can't be focused.
+                const field = document.getElementById('newFolderName');
+                const focus = () => field.offsetParent ? field.focus() : $wire.showNewFolderModal && requestAnimationFrame(focus);
+                focus();
+            },
+            openUpload() {
+                this.uploadSent = false;
+                this.uploadError = false;
+                this.$refs.uploadInput.value = '';
+                if ($wire.uploads.length) $wire.uploads = [];
+                $wire.showUploadModal = true;
             },
             dragItem(event, key) {
                 this.menu.open = false;
@@ -224,11 +254,11 @@
                 </button>
             </div>
             @if (! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user()))
-                <button type="button" wire:click="$set('showNewFolderModal', true)" class="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">
+                <button type="button" @click="openNewFolder()" class="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1Z" /></svg>
                     New Folder
                 </button>
-                <button type="button" wire:click="$set('showUploadModal', true)" title="Max file size: 50MB" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
+                <button type="button" @click="openUpload()" title="Max file size: 50MB" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 3a.75.75 0 0 1 .75.75v8.69l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 0 1 1.06-1.06l2.72 2.72V3.75A.75.75 0 0 1 10 3ZM4 15a.75.75 0 0 1 .75.75v1.5c0 .414.336.75.75.75h9a.75.75 0 0 0 .75-.75v-1.5a.75.75 0 0 1 1.5 0v1.5A2.25 2.25 0 0 1 14.5 19.5h-9A2.25 2.25 0 0 1 3.25 17.25v-1.5A.75.75 0 0 1 4 15Z" clip-rule="evenodd" /></svg>
                     Upload
                 </button>
@@ -366,8 +396,9 @@
                 @php $document = $item['type'] === 'document' ? $item['model'] : null; @endphp
                 <div
                     wire:key="grid-{{ $item['key'] }}"
+                    @click="clickItem($event, '{{ $item['key'] }}')"
                     @contextmenu.prevent="openMenuAt('{{ $item['key'] }}', $event.clientX, $event.clientY)"
-                    class="group relative rounded-lg bg-white p-4 ring-1"
+                    class="group relative cursor-pointer select-none rounded-lg bg-white p-4 ring-1"
                     :class="isSelected(@js($item['key'])) ? 'bg-primary-50 ring-2 ring-primary-500' : 'ring-gray-200 hover:ring-primary-300'"
                 >
                     @if ($folder)
@@ -375,7 +406,7 @@
                             <svg class="size-8 shrink-0 {{ $folderColorClasses[$folder->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
                             <span class="min-w-0 flex-1">
                                 <span class="flex items-center gap-1">
-                                    <span class="block truncate text-sm font-medium text-gray-900">{{ $folder->name }}</span>
+                                    <x-drive.item-name :item="$item" class="font-medium" />
                                     @if ($folder->isRestricted())
                                         <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clip-rule="evenodd" /></svg>
                                     @endif
@@ -393,7 +424,7 @@
                         <x-drive.item :item="$item">
                             <svg class="size-8 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                             <span class="min-w-0 flex-1">
-                                <span class="block truncate text-sm font-medium text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
+                                <span class="flex"><x-drive.item-name :item="$item" :previewable="$document->isPreviewable()" class="font-medium" /></span>
                                 <span class="mt-1 block">
                                     <x-drive.document-status :document="$document" :to-read="$this->menuItems[$item['key']]['to_read']" />
                                 </span>
@@ -472,9 +503,10 @@
                         @php $document = $item['type'] === 'document' ? $item['model'] : null; @endphp
                         <tr
                             wire:key="list-{{ $item['key'] }}"
+                            @click="clickItem($event, '{{ $item['key'] }}')"
                             @contextmenu.prevent="openMenuAt('{{ $item['key'] }}', $event.clientX, $event.clientY)"
                             :class="isSelected('{{ $item['key'] }}') || hasMenuOpen('{{ $item['key'] }}') ? 'bg-primary-50' : 'hover:bg-gray-50'"
-                            class="[&:last-child>td:first-child]:rounded-bl-lg [&:last-child>td:last-child]:rounded-br-lg"
+                            class="cursor-pointer select-none [&:last-child>td:first-child]:rounded-bl-lg [&:last-child>td:last-child]:rounded-br-lg"
                         >
                             <td class="px-4 py-3">
                                 <input type="checkbox" wire:model="selected" value="{{ $item['key'] }}" class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500">
@@ -484,7 +516,7 @@
                                 <td class="px-4 py-3" colspan="1">
                                     <x-drive.item :item="$item" :show-checkbox="false" :show-dots="false" class="flex items-center gap-2 text-left">
                                         <svg class="size-5 shrink-0 {{ $folderColorClasses[$folder->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
-                                        <span class="truncate text-sm font-medium text-gray-900">{{ $folder->name }}</span>
+                                        <x-drive.item-name :item="$item" class="font-medium" />
                                         @if ($folder->isRestricted())
                                             <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clip-rule="evenodd" /></svg>
                                         @endif
@@ -504,7 +536,7 @@
                                 <td class="px-4 py-3">
                                     <x-drive.item :item="$item" :show-checkbox="false" :show-dots="false" class="flex items-center gap-2 text-left">
                                         <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
-                                        <span class="truncate text-sm text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
+                                        <x-drive.item-name :item="$item" :previewable="$document->isPreviewable()" />
                                     </x-drive.item>
                                     @if ($document->isRejected() && $document->rejection_reason && $document->user_id === auth()->id())
                                         <p class="mt-0.5 pl-7 text-xs text-red-600">Rejected: {{ $document->rejection_reason }}</p>
@@ -543,24 +575,22 @@
         </div>
     @endif
 
-    {{-- New Folder Modal --}}
-    @if ($showNewFolderModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="$set('showNewFolderModal', false)">
-            <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">
-                <h2 class="text-lg font-medium text-gray-900">New folder</h2>
-                <form wire:submit="createFolder" class="mt-4">
-                    <x-input-label for="newFolderName" value="Folder name" />
-                    <x-text-input wire:model="newFolderName" id="newFolderName" class="mt-1 block w-full" autofocus />
-                    <x-input-error :messages="$errors->get('newFolderName')" class="mt-2" />
+    {{-- New Folder Modal. Like the upload one, it's always on the page so that it opens without waiting for the server. --}}
+    <div x-show="$wire.showNewFolderModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" @click.self="$wire.showNewFolderModal = false" @keydown.escape="$wire.showNewFolderModal = false">
+        <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">
+            <h2 class="text-lg font-medium text-gray-900">New folder</h2>
+            <form wire:submit="createFolder" @submit="newFolderSent = true" class="mt-4">
+                <x-input-label for="newFolderName" value="Folder name" />
+                <x-text-input wire:model="newFolderName" id="newFolderName" class="mt-1 block w-full" autocomplete="off" />
+                <div x-show="newFolderSent"><x-input-error :messages="$errors->get('newFolderName')" class="mt-2" /></div>
 
-                    <div class="mt-6 flex justify-end gap-3">
-                        <button type="button" wire:click="$set('showNewFolderModal', false)" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
-                        <x-primary-button>Create</x-primary-button>
-                    </div>
-                </form>
-            </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button" @click="$wire.showNewFolderModal = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                    <x-primary-button>Create</x-primary-button>
+                </div>
+            </form>
         </div>
-    @endif
+    </div>
 
     {{-- Rename Modal --}}
     @if ($renamingKey)
@@ -615,45 +645,44 @@
     @endif
 
     {{-- Upload Modal --}}
-    @if ($showUploadModal)
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="$set('showUploadModal', false)">
-            <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-                <h2 class="text-lg font-medium text-gray-900">Upload files</h2>
-                <p class="mt-1 text-sm text-gray-500">Uploaded files require approval before others can access them. Max 50MB per file.</p>
+    <div x-show="$wire.showUploadModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" @click.self="$wire.showUploadModal = false" @keydown.escape="$wire.showUploadModal = false">
+        <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+            <h2 class="text-lg font-medium text-gray-900">Upload files</h2>
+            <p class="mt-1 text-sm text-gray-500">Uploaded files require approval before others can access them. Max 50MB per file.</p>
 
-                <form wire:submit="uploadFiles" class="mt-4" x-data="{ uploadError: false }">
-                    <input
-                        type="file"
-                        wire:model="uploads"
-                        multiple
-                        x-on:livewire-upload-start="uploadError = false"
-                        x-on:livewire-upload-error="uploadError = true"
-                        class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
-                    />
-                    <x-input-error :messages="$errors->get('uploads.*')" class="mt-2" />
+            <form wire:submit="uploadFiles" @submit="uploadSent = true" class="mt-4">
+                <input
+                    type="file"
+                    x-ref="uploadInput"
+                    wire:model="uploads"
+                    multiple
+                    x-on:livewire-upload-start="uploadError = false"
+                    x-on:livewire-upload-error="uploadError = true"
+                    class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
+                />
+                <div x-show="uploadSent"><x-input-error :messages="$errors->get('uploads.*')" class="mt-2" /></div>
 
-                    <p x-show="uploadError" x-cloak class="mt-2 text-sm text-red-600">
-                        One or more files failed to upload. They may exceed the 50MB size limit, or the connection was interrupted &mdash; please try again.
-                    </p>
+                <p x-show="uploadError" x-cloak class="mt-2 text-sm text-red-600">
+                    One or more files failed to upload. They may exceed the 50MB size limit, or the connection was interrupted &mdash; please try again.
+                </p>
 
-                    <div wire:loading wire:target="uploads" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
+                <div wire:loading wire:target="uploads" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
 
-                    @if ($uploads)
-                        <ul class="mt-3 space-y-1 text-sm text-gray-600">
-                            @foreach ($uploads as $file)
-                                <li class="truncate">&bull; {{ $file->getClientOriginalName() }}</li>
-                            @endforeach
-                        </ul>
-                    @endif
+                @if ($uploads)
+                    <ul class="mt-3 space-y-1 text-sm text-gray-600">
+                        @foreach ($uploads as $file)
+                            <li class="truncate">&bull; {{ $file->getClientOriginalName() }}</li>
+                        @endforeach
+                    </ul>
+                @endif
 
-                    <div class="mt-6 flex justify-end gap-3">
-                        <button type="button" wire:click="$set('showUploadModal', false)" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
-                        <x-primary-button wire:loading.attr="disabled" wire:target="uploadFiles">Upload</x-primary-button>
-                    </div>
-                </form>
-            </div>
+                <div class="mt-6 flex justify-end gap-3">
+                    <button type="button" @click="$wire.showUploadModal = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                    <x-primary-button wire:loading.attr="disabled" wire:target="uploadFiles">Upload</x-primary-button>
+                </div>
+            </form>
         </div>
-    @endif
+    </div>
 
     {{-- New Version Modal --}}
     @if ($this->newVersionDocument)

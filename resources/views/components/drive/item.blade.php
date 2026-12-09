@@ -1,5 +1,5 @@
 @props(['item', 'showCheckbox' => true, 'showDots' => true])
-{{-- The clickable, draggable part of a file or folder in Drive. Its behavior is on the Drive page, shared by every item. --}}
+{{-- The draggable part of a file or folder in Drive. Its behavior is on the Drive page, shared by every item. --}}
 @php $key = $item['key']; @endphp
 
 <div
@@ -30,9 +30,8 @@
 
     <div
         data-item-body
-        @click="clickItem($event, '{{ $key }}')"
         @if ($item['type'] === 'folder') :class="dropTarget === '{{ $key }}' && 'ring-2 ring-primary-500 ring-inset rounded-md bg-primary-50'" @endif
-        {{ $attributes->merge(['class' => 'flex w-full cursor-pointer items-center gap-3 text-left']) }}
+        {{ $attributes->merge(['class' => 'flex w-full items-center gap-3 text-left']) }}
     >
         {{ $slot }}
 
