@@ -107,7 +107,7 @@ class UserToolsTest extends TestCase
 
         $this->actingAs($person);
         $this->get(route('drive.index'))->assertRedirect(route('profile').'#security');
-        $this->get(route('profile'))->assertOk()->assertSee('Choose a new password to continue');
+        $this->get(route('profile'))->assertOk()->assertSee('Choose your own password to continue');
 
         Livewire::actingAs($person)
             ->test('profile.update-password-form')

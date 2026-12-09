@@ -94,6 +94,7 @@ class User extends Authenticatable
             'two_factor_secret' => 'encrypted',
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at' => 'datetime',
+            'two_factor_prompted_at' => 'datetime',
             'suspended_at' => 'datetime',
             'must_change_password' => 'boolean',
         ];

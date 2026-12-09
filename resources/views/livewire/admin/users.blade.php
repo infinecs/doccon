@@ -389,10 +389,7 @@
                     </div>
 
                     @unless ($editingId)
-                        <label class="flex items-center gap-2 text-sm text-gray-700">
-                            <input type="checkbox" wire:model="requirePasswordChange" class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500">
-                            Ask them to choose their own password when they first sign in
-                        </label>
+                        <p class="text-xs text-gray-500">They'll be asked to choose their own password the first time they sign in, then offered Google Authenticator.</p>
                     @endunless
 
                     <div class="flex justify-end gap-3 pt-2">

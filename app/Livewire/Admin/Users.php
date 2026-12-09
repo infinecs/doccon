@@ -61,9 +61,6 @@ class Users extends Component
 
     public string $phone = '';
 
-    /** On create: make them choose their own password when they first sign in. */
-    public bool $requirePasswordChange = true;
-
     /** @var array<int, int> */
     public array $selected = [];
 
@@ -173,7 +170,6 @@ class Users extends Component
 
         $this->reset('editingId', 'name', 'email', 'password', 'jobTitle', 'department', 'phone');
         $this->role = User::ROLE_USER;
-        $this->requirePasswordChange = true;
         $this->resetValidation();
         $this->showFormModal = true;
     }
@@ -239,7 +235,8 @@ class Users extends Component
             $user = User::create($details + ['password' => Hash::make($data['password'])]);
             $user->forceFill([
                 'email_verified_at' => now(),
-                'must_change_password' => $this->requirePasswordChange,
+                // They chose nothing yet: an administrator set this password.
+                'must_change_password' => true,
             ])->save();
         }
 

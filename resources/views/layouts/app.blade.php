@@ -29,6 +29,7 @@
         >
             <livewire:layout.navigation />
             <livewire:command-palette />
+            <livewire:layout.two-factor-prompt />
 
             <div class="flex min-w-0 flex-1 flex-col">
                 <!-- Mobile top bar -->

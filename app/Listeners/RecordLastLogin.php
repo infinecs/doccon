@@ -9,10 +9,18 @@ class RecordLastLogin
 {
     public function handle(Login $event): void
     {
-        $event->user->forceFill(['last_login_at' => now()])->save();
+        $user = $event->user;
+
+        // An administrator chose the password for every account, so on the very first
+        // sign-in the person must replace it with their own.
+        if ($user->last_login_at === null) {
+            $user->must_change_password = true;
+        }
+
+        $user->forceFill(['last_login_at' => now()])->save();
 
         LoginActivity::create([
-            'user_id' => $event->user->id,
+            'user_id' => $user->id,
             'ip_address' => request()->ip(),
             'user_agent' => request()->userAgent(),
         ]);
