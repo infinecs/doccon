@@ -30,10 +30,10 @@ class CommandPaletteTest extends TestCase
     {
         $user = User::factory()->create();
 
-        $component = Livewire::actingAs($user)->test(CommandPalette::class)->set('query', 'dash');
+        $component = Livewire::actingAs($user)->test(CommandPalette::class)->set('query', 'tea');
 
         $labels = collect($component->get('matchingPages'))->pluck('label');
-        $this->assertTrue($labels->contains('Dashboard'));
+        $this->assertTrue($labels->contains('Teams'));
     }
 
     public function test_approvals_page_only_matches_for_users_who_can_approve(): void

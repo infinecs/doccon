@@ -4,7 +4,6 @@ use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\ShareController;
 use App\Livewire\Admin\AuditLog;
 use App\Livewire\Admin\Users;
-use App\Livewire\Dashboard;
 use App\Livewire\Drive\Approvals;
 use App\Livewire\Drive\Index as DriveIndex;
 use App\Livewire\Drive\Trash as DriveTrash;
@@ -24,7 +23,8 @@ Route::post('s/{token}/unlock', [ShareController::class, 'unlock'])->name('share
 Route::get('s/{token}/download', [ShareController::class, 'download'])->name('share.download');
 
 Route::middleware(['auth', 'verified'])->group(function () {
-    Route::get('dashboard', Dashboard::class)->name('dashboard');
+    // The dashboard was removed; this keeps old bookmarks working.
+    Route::redirect('dashboard', '/drive');
 
     Route::get('drive', DriveIndex::class)->name('drive.index');
     Route::get('drive/approvals', Approvals::class)->name('drive.approvals');

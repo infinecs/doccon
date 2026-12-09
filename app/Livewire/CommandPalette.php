@@ -21,7 +21,6 @@ class CommandPalette extends Component
         $user = Auth::user();
 
         $pages = [
-            ['label' => 'Dashboard', 'route' => 'dashboard'],
             ['label' => 'Drive', 'route' => 'drive.index'],
             ['label' => 'Teams', 'route' => 'teams.index'],
             ['label' => 'Trash', 'route' => 'drive.trash'],
