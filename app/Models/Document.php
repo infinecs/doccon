@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\PdfText;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use ZipArchive;
@@ -40,12 +42,14 @@ class Document extends Model
         'path',
         'mime_type',
         'content',
+        'content_indexed_at',
         'content_hash',
         'size',
         'status',
         'approved_by',
         'approved_at',
         'rejection_reason',
+        'approvers_notified_at',
         'deleted_by',
         'current_version',
         'version_uploaded_by',
@@ -58,6 +62,8 @@ class Document extends Model
             'size' => 'integer',
             'approved_at' => 'datetime',
             'version_uploaded_at' => 'datetime',
+            'content_indexed_at' => 'datetime',
+            'approvers_notified_at' => 'datetime',
         ];
     }
 
@@ -169,6 +175,73 @@ class Document extends Model
         return $this->hasMany(ShareLink::class)->latest();
     }
 
+    public function readRequests(): HasMany
+    {
+        return $this->hasMany(DocumentReadRequest::class);
+    }
+
+    public function readConfirmations(): HasMany
+    {
+        return $this->hasMany(DocumentReadConfirmation::class);
+    }
+
+    /**
+     * Everyone asked to confirm they've read this, directly or through a team. The owner
+     * and suspended accounts never have to.
+     *
+     * @return Collection<int, User>
+     */
+    public function requiredReaders(): Collection
+    {
+        return $this->readRequests()->with(['user', 'team.members'])->get()
+            ->flatMap(fn (DocumentReadRequest $request) => $request->team ? $request->team->members : [$request->user])
+            ->filter(fn (?User $user) => $user && ! $user->isSuspended() && $user->id !== $this->user_id)
+            ->unique('id')
+            ->sortBy('name')
+            ->values()
+            ->toBase();
+    }
+
+    /**
+     * The required readers who can open the current version and haven't confirmed it yet.
+     *
+     * @return Collection<int, User>
+     */
+    public function readersWaiting(): Collection
+    {
+        $confirmed = $this->readConfirmations()->where('version_number', $this->current_version)->pluck('user_id');
+
+        return $this->requiredReaders()
+            ->reject(fn (User $user) => $confirmed->contains($user->id))
+            ->filter(fn (User $user) => $user->can('view', $this))
+            ->values();
+    }
+
+    /**
+     * Approved documents whose current version this person was asked to read and hasn't confirmed.
+     */
+    public function scopeAwaitingReadingBy(Builder $query, User $user): void
+    {
+        $teamIds = $user->teams()->pluck('teams.id');
+
+        $query->where('status', self::STATUS_APPROVED)
+            ->where('user_id', '!=', $user->id)
+            ->whereHas('readRequests', fn (Builder $query) => $query->where(
+                fn (Builder $query) => $query->where('user_id', $user->id)->orWhereIn('team_id', $teamIds)
+            ))
+            ->whereDoesntHave('readConfirmations', fn (Builder $query) => $query
+                ->where('user_id', $user->id)
+                ->whereColumn('version_number', 'documents.current_version'));
+    }
+
+    /**
+     * When people could first open the current version.
+     */
+    public function inUseSince(): Carbon
+    {
+        return ($this->approved_at ?? $this->version_uploaded_at ?? $this->created_at)->copy();
+    }
+
     public function accesses(): HasMany
     {
         return $this->hasMany(DocumentAccess::class)->latest();
@@ -237,13 +310,16 @@ class Document extends Model
     }
 
     /**
-     * Plain text extracted for full-text search indexing (text/docx only — extracting
-     * from images or PDFs isn't supported). Call after the file on disk is written.
+     * Plain text for searching inside files. Null for images, scanned PDFs and other types.
+     * A PDF can take a while, so go through ContentIndexer rather than calling this directly.
      */
     public function extractSearchableContent(): ?string
     {
         return match ($this->previewKind()) {
             'text', 'docx' => $this->previewText(),
+            'pdf' => Storage::disk('local')->exists($this->path)
+                ? app(PdfText::class)->extract(Storage::disk('local')->path($this->path))
+                : null,
             default => null,
         };
     }

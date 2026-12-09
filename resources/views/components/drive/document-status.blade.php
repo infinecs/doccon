@@ -1,4 +1,4 @@
-@props(['document'])
+@props(['document', 'toRead' => false])
 
 @if ($document->isApproved())
     <span class="inline-flex items-center rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-200">Approved</span>
@@ -6,6 +6,10 @@
     <span class="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200">Rejected</span>
 @else
     <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">Pending approval</span>
+@endif
+
+@if ($toRead)
+    <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">Please read</span>
 @endif
 
 {{-- A newer version that isn't in use. Everyone else just sees the approved one. --}}

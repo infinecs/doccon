@@ -35,6 +35,7 @@ class UserFactory extends Factory
             'notify_email_document_reviewed' => true,
             'notify_email_folder_access_granted' => true,
             'notify_email_document_commented' => true,
+            'notify_email_read_request' => true,
         ];
     }
 

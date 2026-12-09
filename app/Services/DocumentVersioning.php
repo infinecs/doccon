@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\ApprovalDelegation;
 use App\Models\Document;
 use App\Models\DocumentReview;
 use App\Models\DocumentVersion;
@@ -9,6 +10,8 @@ use App\Models\FolderPermission;
 use App\Models\User;
 use App\Notifications\DocumentPendingApproval;
 use App\Notifications\DocumentReviewed;
+use App\Notifications\ReadConfirmationRequested;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -26,7 +29,7 @@ class DocumentVersioning
      */
     public function submit(Document $document, string $path, ?string $mimeType, int $size, User $uploader): void
     {
-        DB::transaction(function () use ($document, $path, $mimeType, $size, $uploader) {
+        $becameCurrent = DB::transaction(function () use ($document, $path, $mimeType, $size, $uploader) {
             $locked = Document::lockForUpdate()->findOrFail($document->id);
             $autoApproved = $uploader->isSuperAdmin();
 
@@ -45,7 +48,7 @@ class DocumentVersioning
             if ($locked->isApproved() && ! $autoApproved) {
                 $locked->versions()->save($version);
 
-                return;
+                return false;
             }
 
             $this->makeCurrent($locked, $version, [
@@ -53,12 +56,18 @@ class DocumentVersioning
                 'approved_by' => null,
                 'approved_at' => $autoApproved ? now() : null,
             ]);
+
+            return true;
         });
 
         $document->refresh();
 
         if ($document->versionAwaitingReview() !== null) {
             $this->notifyApprovers($document);
+        }
+
+        if ($becameCurrent) {
+            $this->publishCurrentVersion($document);
         }
     }
 
@@ -68,16 +77,25 @@ class DocumentVersioning
      */
     public function approve(Document $document, User $reviewer, ?int $expectedVersion = null): bool
     {
-        return $this->review($document, $reviewer, $expectedVersion, function (Document $document, ?DocumentVersion $version) use ($reviewer) {
+        $becameCurrent = false;
+
+        $approved = $this->review($document, $reviewer, $expectedVersion, function (Document $document, ?DocumentVersion $version) use ($reviewer, &$becameCurrent) {
             $approval = ['status' => Document::STATUS_APPROVED, 'approved_by' => $reviewer->id, 'approved_at' => now()];
 
             if ($version) {
                 $this->makeCurrent($document, $version, $approval);
                 $version->delete();
+                $becameCurrent = true;
             } else {
                 $document->update([...$approval, 'rejection_reason' => null]);
             }
         }, DocumentReview::DECISION_APPROVED);
+
+        if ($becameCurrent) {
+            $this->publishCurrentVersion($document);
+        }
+
+        return $approved;
     }
 
     /**
@@ -96,10 +114,35 @@ class DocumentVersioning
     }
 
     /**
-     * Notify whoever is eligible to review this document: the folder's configured
-     * approvers if it has any, otherwise every manager-and-above in the system.
+     * Make a version that has just become current searchable, and ask for it to be read
+     * again if people have to confirm this document.
      */
+    protected function publishCurrentVersion(Document $document): void
+    {
+        app(ContentIndexer::class)->indexNewFile($document);
+        $document->refresh();
+
+        if ($document->isApproved()) {
+            app(ReadConfirmations::class)->notifyWaiting($document, ReadConfirmationRequested::REASON_NEW_VERSION);
+        }
+    }
+
     public function notifyApprovers(Document $document): void
+    {
+        $this->approversFor($document)->each(fn (User $user) => $user->notify(new DocumentPendingApproval($document)));
+
+        // Reminders are timed from here.
+        Document::whereKey($document->id)->toBase()->update(['approvers_notified_at' => now()]);
+    }
+
+    /**
+     * Who to tell that this document is waiting: the folder's configured approvers if it
+     * has any, otherwise every manager-and-above in the system, plus anyone they've
+     * delegated to. Only people who can act on it are included.
+     *
+     * @return Collection<int, User>
+     */
+    public function approversFor(Document $document): Collection
     {
         $source = $document->folder?->accessSource();
 
@@ -111,8 +154,12 @@ class DocumentVersioning
             $approvers = User::whereIn('role', [User::ROLE_MANAGER, User::ROLE_ADMIN, User::ROLE_SUPERADMIN])->get();
         }
 
-        $approvers->whereNotIn('id', [$document->user_id, $document->submitter()->id])
-            ->each(fn (User $user) => $user->notify(new DocumentPendingApproval($document)));
+        $delegates = ApprovalDelegation::active()->whereIn('delegator_id', $approvers->pluck('id'))->with('delegate')->get()->pluck('delegate');
+
+        return $approvers->toBase()->merge($delegates)
+            ->filter(fn (?User $user) => $user && ! $user->isSuspended() && $user->can('review', $document))
+            ->unique('id')
+            ->values();
     }
 
     protected function review(Document $document, User $reviewer, ?int $expectedVersion, callable $decide, string $decision, ?string $reason = null): bool
@@ -182,11 +229,12 @@ class DocumentVersioning
             'current_version' => $version->version_number,
             'version_uploaded_by' => $version->uploaded_by,
             'version_uploaded_at' => $version->uploaded_at,
+            'content' => null,
+            'content_indexed_at' => null,
             'rejection_reason' => null,
             ...$approval,
         ]);
 
-        $document->content = $document->extractSearchableContent();
         $document->save();
     }
 }

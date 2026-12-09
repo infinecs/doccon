@@ -79,6 +79,8 @@
         </x-drive.menu-item>
         <x-drive.menu-item icon="tag" @click="menuAction('openTagEditor', menu.item.id)">Edit tags</x-drive.menu-item>
         <x-drive.menu-item icon="receipts" x-show="can('organize')" @click="menuAction('openAccessHistory', menu.item.id)">Read receipts</x-drive.menu-item>
+        <x-drive.menu-item icon="readers" x-show="can('requestReading')" @click="menuAction('openReaders', menu.item.id)">Ask people to read</x-drive.menu-item>
+        <x-drive.menu-item icon="readers" x-show="menu.item.to_read" @click="menuAction('openToRead')">Confirm I've read this</x-drive.menu-item>
     </div>
 
     <div class="menu-group" x-show="! isFile()">

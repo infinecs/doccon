@@ -13,6 +13,8 @@ new class extends Component
 
     public bool $notify_email_document_commented = true;
 
+    public bool $notify_email_read_request = true;
+
     public function mount(): void
     {
         $user = Auth::user();
@@ -20,6 +22,7 @@ new class extends Component
         $this->notify_email_document_reviewed = $user->notify_email_document_reviewed;
         $this->notify_email_folder_access_granted = $user->notify_email_folder_access_granted;
         $this->notify_email_document_commented = $user->notify_email_document_commented;
+        $this->notify_email_read_request = $user->notify_email_read_request;
     }
 
     public function updateNotificationPreferences(): void
@@ -29,6 +32,7 @@ new class extends Component
             'notify_email_document_reviewed' => $this->notify_email_document_reviewed,
             'notify_email_folder_access_granted' => $this->notify_email_folder_access_granted,
             'notify_email_document_commented' => $this->notify_email_document_commented,
+            'notify_email_read_request' => $this->notify_email_read_request,
         ]);
 
         $this->dispatch('notification-preferences-updated');
@@ -46,7 +50,7 @@ new class extends Component
             <input type="checkbox" wire:model="notify_email_pending_approval" class="mt-0.5 rounded border-gray-300 text-primary-600 shadow-sm focus:ring-primary-500">
             <span>
                 <span class="block text-sm font-medium text-gray-900">Documents awaiting my approval</span>
-                <span class="block text-sm text-gray-500">When someone uploads a file that needs your review.</span>
+                <span class="block text-sm text-gray-500">When someone uploads a file that needs your review, and when it's still waiting two days later.</span>
             </span>
         </label>
 
@@ -71,6 +75,14 @@ new class extends Component
             <span>
                 <span class="block text-sm font-medium text-gray-900">Someone comments on my document</span>
                 <span class="block text-sm text-gray-500">When another user leaves a comment on a file you own.</span>
+            </span>
+        </label>
+
+        <label class="flex items-start gap-3">
+            <input type="checkbox" wire:model="notify_email_read_request" class="mt-0.5 rounded border-gray-300 text-primary-600 shadow-sm focus:ring-primary-500">
+            <span>
+                <span class="block text-sm font-medium text-gray-900">I'm asked to read a document</span>
+                <span class="block text-sm text-gray-500">When you need to read a file and confirm it, including new versions and reminders.</span>
             </span>
         </label>
 

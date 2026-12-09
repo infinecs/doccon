@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Drive;
 
+use App\Livewire\Drive\Concerns\ManagesReadConfirmations;
 use App\Models\Document;
 use App\Models\DocumentAccess;
 use App\Models\DocumentActivity;
@@ -18,6 +19,7 @@ use App\Models\Team;
 use App\Models\User;
 use App\Notifications\DocumentCommented;
 use App\Notifications\FolderAccessGranted;
+use App\Services\ContentIndexer;
 use App\Services\DocumentVersioning;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -36,7 +38,7 @@ use ZipArchive;
 #[Layout('layouts.app')]
 class Index extends Component
 {
-    use WithFileUploads;
+    use ManagesReadConfirmations, WithFileUploads;
 
     public const FOLDER_COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'];
 
@@ -314,7 +316,9 @@ class Index extends Component
         $user = Auth::user();
         $allowed = fn (array $abilities, $model) => array_values(array_filter($abilities, fn (string $ability) => $user->can($ability, $model)));
 
-        return $this->items->mapWithKeys(function (array $item) use ($user, $allowed) {
+        $toRead = $this->documentsToRead->pluck('id');
+
+        return $this->items->mapWithKeys(function (array $item) use ($user, $allowed, $toRead) {
             $model = $item['model'];
 
             $details = [
@@ -335,7 +339,7 @@ class Index extends Component
                 ]];
             }
 
-            $can = $allowed(['addVersion', 'share', 'organize', 'duplicate', 'delete'], $model);
+            $can = $allowed(['addVersion', 'share', 'organize', 'requestReading', 'duplicate', 'delete'], $model);
 
             if ($model->isRejected() && ($model->user_id === $user->id || $user->isAdmin())) {
                 $can[] = 'resubmit';
@@ -349,6 +353,7 @@ class Index extends Component
                 'extension' => Str::lower(pathinfo($model->original_name, PATHINFO_EXTENSION)),
                 'previewable' => $model->isPreviewable(),
                 'comments' => $model->comments_count,
+                'to_read' => $toRead->contains($model->id),
                 'can' => $can,
             ]];
         })->all();
@@ -1314,7 +1319,7 @@ class Index extends Component
                 $this->duplicateWarnings[] = "\"{$document->original_name}\" looks identical to \"{$duplicate->original_name}\" (".($duplicate->folder->name ?? 'Drive root').').';
             }
 
-            $document->update(['content' => $document->extractSearchableContent()]);
+            app(ContentIndexer::class)->indexNewFile($document);
 
             DocumentActivity::create([
                 'folder_id' => $this->folderId,

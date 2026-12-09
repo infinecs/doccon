@@ -125,6 +125,15 @@ class DocumentPolicy
     }
 
     /**
+     * Determine whether the user can ask people to confirm they've read the document, and
+     * see who has. There's nothing for them to read until it's approved.
+     */
+    public function requestReading(User $user, Document $document): bool
+    {
+        return $document->isApproved() && $this->organize($user, $document);
+    }
+
+    /**
      * Determine whether the user can create or revoke public share links for the document.
      */
     public function share(User $user, Document $document): bool

@@ -19,6 +19,10 @@ class DocumentActivity extends Model
 
     public const ACTION_RESUBMITTED = 'resubmitted';
 
+    public const ACTION_READ_REQUESTED = 'read_requested';
+
+    public const ACTION_READ_CONFIRMED = 'read_confirmed';
+
     protected $fillable = [
         'folder_id',
         'document_id',
@@ -51,6 +55,8 @@ class DocumentActivity extends Model
             self::ACTION_VERSIONED => 'New version uploaded',
             self::ACTION_VERSION_RESTORED => 'Older version brought back',
             self::ACTION_RESUBMITTED => 'Resubmitted for review',
+            self::ACTION_READ_REQUESTED => 'Asked to be read',
+            self::ACTION_READ_CONFIRMED => 'Confirmed as read',
             default => ucfirst($this->action),
         };
     }

@@ -9,3 +9,8 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('app:purge-trash')->daily();
+
+// The lock expires by itself in case a file makes the command crash.
+Schedule::command('app:index-document-content')->everyFifteenMinutes()->withoutOverlapping(30);
+
+Schedule::command('app:remind-approvers')->dailyAt('08:00');

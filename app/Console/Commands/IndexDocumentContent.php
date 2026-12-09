@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Document;
+use App\Services\ContentIndexer;
 use Illuminate\Console\Command;
 
 class IndexDocumentContent extends Command
@@ -12,33 +13,33 @@ class IndexDocumentContent extends Command
      *
      * @var string
      */
-    protected $signature = 'app:index-document-content';
+    protected $signature = 'app:index-document-content {--retry : Also try files again that had no readable text last time}';
 
     /**
      * The console command description.
      *
      * @var string
      */
-    protected $description = 'Backfill searchable text content for documents uploaded before full-text search was added';
+    protected $description = 'Read the text of files that are not searchable by their contents yet';
 
     /**
      * Execute the console command.
      */
-    public function handle(): int
+    public function handle(ContentIndexer $indexer): int
     {
-        $documents = Document::whereNull('content')->get();
+        $checked = 0;
         $indexed = 0;
 
-        foreach ($documents as $document) {
-            $content = $document->extractSearchableContent();
+        $documents = Document::query()
+            ->whereNull('content')
+            ->unless($this->option('retry'), fn ($query) => $query->whereNull('content_indexed_at'));
 
-            if ($content !== null) {
-                $document->update(['content' => $content]);
-                $indexed++;
-            }
+        foreach ($documents->lazyById(50) as $document) {
+            $checked++;
+            $indexed += $indexer->index($document) ? 1 : 0;
         }
 
-        $this->info("Indexed {$indexed} of {$documents->count()} document(s) that had no searchable content yet.");
+        $this->info("Indexed {$indexed} of {$checked} document(s) that had no searchable content yet.");
 
         return self::SUCCESS;
     }

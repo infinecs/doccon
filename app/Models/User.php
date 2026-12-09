@@ -60,6 +60,7 @@ class User extends Authenticatable
         'notify_email_document_reviewed',
         'notify_email_folder_access_granted',
         'notify_email_document_commented',
+        'notify_email_read_request',
     ];
 
     /**
@@ -89,6 +90,7 @@ class User extends Authenticatable
             'notify_email_document_reviewed' => 'boolean',
             'notify_email_folder_access_granted' => 'boolean',
             'notify_email_document_commented' => 'boolean',
+            'notify_email_read_request' => 'boolean',
             'two_factor_secret' => 'encrypted',
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at' => 'datetime',

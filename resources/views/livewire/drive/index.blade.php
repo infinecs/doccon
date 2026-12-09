@@ -240,6 +240,15 @@
         <p class="mt-3 text-sm text-red-600">{{ $message }}</p>
     @enderror
 
+    @if ($this->documentsToRead->isNotEmpty())
+        <div class="mt-4 flex items-center justify-between gap-3 rounded-md bg-amber-50 px-4 py-2.5 ring-1 ring-inset ring-amber-200">
+            <p class="text-sm text-amber-800">
+                You've been asked to read {{ $this->documentsToRead->count() === 1 ? '1 file and confirm it' : $this->documentsToRead->count().' files and confirm them' }}.
+            </p>
+            <button type="button" wire:click="openToRead" class="shrink-0 text-sm font-medium text-amber-900 underline hover:text-amber-950">Show</button>
+        </div>
+    @endif
+
     @if (count($duplicateWarnings) > 0)
         <div class="mt-3 rounded-md bg-amber-50 p-3 ring-1 ring-inset ring-amber-200">
             <div class="flex items-start justify-between gap-3">
@@ -386,7 +395,7 @@
                             <span class="min-w-0 flex-1">
                                 <span class="block truncate text-sm font-medium text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
                                 <span class="mt-1 block">
-                                    <x-drive.document-status :document="$document" />
+                                    <x-drive.document-status :document="$document" :to-read="$this->menuItems[$item['key']]['to_read']" />
                                 </span>
                                 @if ($item['location'])
                                     <span class="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
@@ -521,7 +530,7 @@
                                     <x-drive.menu-button :key="$item['key']" />
                                 </td>
                                 <td class="px-4 py-3">
-                                    <x-drive.document-status :document="$document" />
+                                    <x-drive.document-status :document="$document" :to-read="$this->menuItems[$item['key']]['to_read']" />
                                 </td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $document->user->name }}</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $document->created_at->format('M j, Y g:i A') }}">{{ $document->created_at->diffForHumans() }}</td>
@@ -888,7 +897,7 @@
                                         'mt-0.5 inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset shrink-0',
                                         'bg-green-50 text-green-700 ring-green-200' => $activity->action === 'uploaded',
                                         'bg-red-50 text-red-700 ring-red-200' => $activity->action === 'deleted',
-                                        'bg-primary-50 text-primary-700 ring-primary-200' => in_array($activity->action, ['restored', 'version_restored', 'resubmitted'], true),
+                                        'bg-primary-50 text-primary-700 ring-primary-200' => in_array($activity->action, ['restored', 'version_restored', 'resubmitted', 'read_requested', 'read_confirmed'], true),
                                         'bg-amber-50 text-amber-700 ring-amber-200' => $activity->action === 'versioned',
                                     ])>
                                         {{ $activity->label() }}
@@ -964,6 +973,8 @@
         </div>
     @endif
 
+    @include('livewire.drive.partials.read-confirmations')
+
     {{-- Preview Modal --}}
     @if ($this->previewDocument)
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/80 px-4 py-8" wire:click.self="closePreview">
@@ -998,6 +1009,19 @@
                         </div>
                     @endif
                 </div>
+
+                @if ($this->documentsToRead->contains('id', $this->previewDocument->id))
+                    <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-amber-200 bg-amber-50 px-5 py-3">
+                        <p class="text-sm text-amber-800">
+                            @error('read') {{ $message }} @else You've been asked to read this file and confirm it. @enderror
+                        </p>
+                        <x-primary-button type="button" wire:click="confirmRead({{ $this->previewDocument->id }})" wire:loading.attr="disabled" wire:target="confirmRead">I have read this</x-primary-button>
+                    </div>
+                @elseif ($this->previewConfirmation)
+                    <p class="shrink-0 rounded-b-lg border-t border-green-200 bg-green-50 px-5 py-3 text-sm text-green-700">
+                        You confirmed reading version {{ $this->previewConfirmation->version_number }} on {{ $this->previewConfirmation->created_at->format('M j, Y') }}.
+                    </p>
+                @endif
             </div>
         </div>
     @endif
