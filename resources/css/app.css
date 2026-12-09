@@ -26,3 +26,64 @@
 [x-cloak] {
     display: none !important;
 }
+
+/* The right-click menu on files and folders in Drive. */
+@layer components {
+    .menu-panel {
+        @apply fixed z-50 max-h-[calc(100dvh-1rem)] w-64 origin-top-left overflow-y-auto overscroll-contain rounded-xl bg-white text-left shadow-xl ring-1 shadow-gray-900/15 ring-gray-900/10 outline-none;
+    }
+
+    .menu-header {
+        @apply flex items-center gap-3 px-3 pt-3 pb-2.5;
+    }
+
+    .menu-tiles {
+        @apply flex gap-1 border-b border-gray-100 px-2 pb-2;
+    }
+
+    .menu-tile {
+        @apply flex min-w-0 flex-1 cursor-pointer flex-col items-center gap-1 rounded-lg bg-gray-50 px-1 py-2 text-[11px] leading-4 font-medium whitespace-nowrap text-gray-600 outline-none hover:bg-primary-50 hover:text-primary-700 focus-visible:bg-primary-50 focus-visible:text-primary-700;
+    }
+
+    .menu-tile-done {
+        @apply bg-green-50 text-green-700 hover:bg-green-50 hover:text-green-700;
+    }
+
+    .menu-group {
+        @apply border-t border-gray-100 p-1.5;
+    }
+
+    .menu-tiles + .menu-group {
+        @apply border-t-0;
+    }
+
+    .menu-item {
+        @apply flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm leading-5 text-gray-700 outline-none hover:bg-gray-100 hover:text-gray-900 focus-visible:bg-gray-100 focus-visible:text-gray-900;
+    }
+
+    .menu-item-danger {
+        @apply text-red-600 hover:bg-red-50 hover:text-red-700 focus-visible:bg-red-50 focus-visible:text-red-700;
+    }
+
+    .menu-badge {
+        @apply shrink-0 rounded-full bg-gray-100 px-1.5 text-xs leading-5 font-medium text-gray-500;
+    }
+
+    .menu-icon {
+        @apply size-[1.125rem] shrink-0 fill-none stroke-current stroke-[1.5];
+        stroke-linecap: round;
+        stroke-linejoin: round;
+    }
+
+    .menu-item:not(.menu-item-danger) > .menu-icon {
+        @apply text-gray-400;
+    }
+
+    .menu-item:not(.menu-item-danger):is(:hover, :focus-visible) > .menu-icon {
+        @apply text-primary-600;
+    }
+
+    .menu-item.menu-item-starred:not(.menu-item-danger) > .menu-icon {
+        @apply fill-current text-amber-400;
+    }
+}

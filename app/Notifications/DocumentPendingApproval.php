@@ -23,9 +23,18 @@ class DocumentPendingApproval extends Notification
         return (new MailMessage)
             ->subject('Document awaiting your approval')
             ->greeting("Hi {$notifiable->name},")
-            ->line("{$this->document->user->name} uploaded \"{$this->document->original_name}\" and it's waiting for your approval.")
+            ->line("{$this->document->submitter()->name} uploaded {$this->subject()} and it's waiting for your approval.")
             ->action('Review it', route('drive.approvals'))
             ->line('You are receiving this because you can approve documents in this folder.');
+    }
+
+    protected function subject(): string
+    {
+        $number = $this->document->versionAwaitingReview();
+
+        return $number > 1
+            ? "version {$number} of \"{$this->document->original_name}\""
+            : "\"{$this->document->original_name}\"";
     }
 
     /**
@@ -36,9 +45,9 @@ class DocumentPendingApproval extends Notification
         return [
             'document_id' => $this->document->id,
             'document_name' => $this->document->original_name,
-            'uploaded_by' => $this->document->user->name,
+            'uploaded_by' => $this->document->submitter()->name,
             'folder_id' => $this->document->folder_id,
-            'message' => "{$this->document->user->name} uploaded \"{$this->document->original_name}\" for approval.",
+            'message' => "{$this->document->submitter()->name} uploaded {$this->subject()} for approval.",
             'url' => route('drive.approvals'),
         ];
     }

@@ -7,12 +7,14 @@ use App\Models\Document;
 use App\Models\DocumentReview;
 use App\Models\Folder;
 use App\Models\User;
-use App\Notifications\DocumentReviewed;
+use App\Services\DocumentVersioning;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 #[Layout('layouts.app')]
 class Approvals extends Component
@@ -25,6 +27,15 @@ class Approvals extends Component
 
     /** @var array<int, int> */
     public array $selected = [];
+
+    /**
+     * The version of each pending document that was first on screen, by document ID, so
+     * that a decision never applies to a version uploaded after the reviewer looked.
+     *
+     * @var array<int, int>
+     */
+    #[Locked]
+    public array $shownVersions = [];
 
     public bool $showBulkRejectModal = false;
 
@@ -116,8 +127,9 @@ class Approvals extends Component
     }
 
     /**
-     * All pending documents this user is eligible to review, before the folder/uploader
-     * filters are applied — the base set the filter dropdown options are drawn from.
+     * All documents with something for this user to review (the document itself or a new
+     * version of it), before the folder/uploader filters are applied — the base set the
+     * filter dropdown options are drawn from.
      */
     #[Computed]
     public function pendingBase()
@@ -125,10 +137,10 @@ class Approvals extends Component
         $user = Auth::user();
 
         return Document::query()
-            ->where('status', Document::STATUS_PENDING)
-            ->with(['user', 'folder'])
-            ->when($this->sortDirection === 'desc', fn ($query) => $query->latest(), fn ($query) => $query->oldest())
+            ->awaitingReview()
+            ->with(['user', 'folder', 'versionUploader', 'pendingVersion.uploadedBy'])
             ->get()
+            ->sortBy(fn (Document $document) => $document->submittedAt(), SORT_REGULAR, $this->sortDirection === 'desc')
             ->filter(fn (Document $document) => $document->folder
                 ? $document->folder->userCanApprove($user)
                 : $user->canApprove())
@@ -143,7 +155,7 @@ class Approvals extends Component
                 fn (Document $document) => (string) $document->folder_id === $this->filterFolderId
             ))
             ->when($this->filterUploaderId !== '', fn ($items) => $items->filter(
-                fn (Document $document) => (string) $document->user_id === $this->filterUploaderId
+                fn (Document $document) => (string) $document->submitter()->id === $this->filterUploaderId
             ))
             ->values();
     }
@@ -157,7 +169,7 @@ class Approvals extends Component
     {
         $user = Auth::user();
 
-        return $this->pending->where('user_id', '!=', $user->id)->pluck('id')->all();
+        return $this->pending->filter(fn (Document $document) => $user->can('review', $document))->pluck('id')->values()->all();
     }
 
     /**
@@ -173,7 +185,7 @@ class Approvals extends Component
     #[Computed]
     public function pendingFilterUploaders()
     {
-        return $this->pendingBase->pluck('user')->filter()->unique('id')->sortBy('name')->values();
+        return $this->pendingBase->map(fn (Document $document) => $document->submitter())->unique('id')->sortBy('name')->values();
     }
 
     public function toggleSelected(int $id): void
@@ -203,37 +215,57 @@ class Approvals extends Component
 
         Gate::authorize('review', $document);
 
-        $this->approveDocument($document);
+        if (! $this->versioning()->approve($document, Auth::user(), $this->shownVersions[$id] ?? null)) {
+            $this->reportOutdated([$document]);
+        }
 
-        unset($this->pending);
+        unset($this->shownVersions[$id], $this->pendingBase, $this->pending);
     }
 
     public function bulkApprove(): void
     {
+        $this->reviewSelected(fn (Document $document, ?int $version) => $this->versioning()->approve($document, Auth::user(), $version));
+    }
+
+    protected function versioning(): DocumentVersioning
+    {
+        return app(DocumentVersioning::class);
+    }
+
+    /**
+     * Apply a decision to every selected document this user may review.
+     *
+     * @param  callable(Document, ?int): bool  $decide
+     */
+    protected function reviewSelected(callable $decide): void
+    {
+        $outdated = [];
+
         foreach ($this->selected as $id) {
             $document = Document::find($id);
 
-            if ($document && Gate::allows('review', $document)) {
-                $this->approveDocument($document);
+            if ($document && Gate::allows('review', $document) && ! $decide($document, $this->shownVersions[$id] ?? null)) {
+                $outdated[] = $document;
             }
         }
 
+        $this->reportOutdated($outdated);
+
+        $this->shownVersions = array_diff_key($this->shownVersions, array_flip($this->selected));
         $this->selected = [];
-        unset($this->pending);
+        unset($this->pendingBase, $this->pending);
     }
 
-    protected function approveDocument(Document $document): void
+    /**
+     * @param  array<int, Document>  $documents
+     */
+    protected function reportOutdated(array $documents): void
     {
-        $document->update([
-            'status' => Document::STATUS_APPROVED,
-            'approved_by' => Auth::id(),
-            'approved_at' => now(),
-            'rejection_reason' => null,
-        ]);
+        if ($documents !== []) {
+            $names = collect($documents)->map(fn (Document $document) => "\"{$document->original_name}\"")->join(', ', ' and ');
 
-        $this->logReview($document, DocumentReview::DECISION_APPROVED, null);
-
-        $document->user->notify(new DocumentReviewed($document->fresh()));
+            $this->addError('review', "Not reviewed: {$names}. Someone reviewed it or uploaded a newer version after you opened this page. The list is now up to date.");
+        }
     }
 
     public function startReject(int $id): void
@@ -258,11 +290,13 @@ class Approvals extends Component
             'rejectionReason' => ['required', 'string', 'max:1000'],
         ]);
 
-        $this->rejectDocument($document, $this->rejectionReason);
+        if (! $this->versioning()->reject($document, Auth::user(), $this->rejectionReason, $this->shownVersions[$document->id] ?? null)) {
+            $this->reportOutdated([$document]);
+        }
 
         $this->reviewingId = null;
         $this->rejectionReason = '';
-        unset($this->pending);
+        unset($this->shownVersions[$document->id], $this->pendingBase, $this->pending);
     }
 
     public function startBulkReject(): void
@@ -283,45 +317,11 @@ class Approvals extends Component
             'bulkRejectionReason' => ['required', 'string', 'max:1000'],
         ]);
 
-        foreach ($this->selected as $id) {
-            $document = Document::find($id);
+        $reason = $this->bulkRejectionReason;
+        $this->reviewSelected(fn (Document $document, ?int $version) => $this->versioning()->reject($document, Auth::user(), $reason, $version));
 
-            if ($document && Gate::allows('review', $document)) {
-                $this->rejectDocument($document, $this->bulkRejectionReason);
-            }
-        }
-
-        $this->selected = [];
         $this->showBulkRejectModal = false;
         $this->bulkRejectionReason = '';
-        unset($this->pending);
-    }
-
-    protected function rejectDocument(Document $document, string $reason): void
-    {
-        $document->update([
-            'status' => Document::STATUS_REJECTED,
-            'approved_by' => Auth::id(),
-            'approved_at' => now(),
-            'rejection_reason' => $reason,
-        ]);
-
-        $this->logReview($document, DocumentReview::DECISION_REJECTED, $reason);
-
-        $document->user->notify(new DocumentReviewed($document->fresh()));
-    }
-
-    protected function logReview(Document $document, string $decision, ?string $reason): void
-    {
-        DocumentReview::create([
-            'document_id' => $document->id,
-            'document_name' => $document->original_name,
-            'folder_id' => $document->folder_id,
-            'uploaded_by' => $document->user_id,
-            'decision' => $decision,
-            'reason' => $reason,
-            'reviewer_id' => Auth::id(),
-        ]);
     }
 
     /**
@@ -374,17 +374,18 @@ class Approvals extends Component
         return $this->historyBase->pluck('uploader')->filter()->unique('id')->sortBy('name')->values();
     }
 
-    public function exportHistoryCsv(): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function exportHistoryCsv(): StreamedResponse
     {
         $history = $this->history;
 
         return response()->streamDownload(function () use ($history) {
             $handle = fopen('php://output', 'w');
-            fputcsv($handle, ['File', 'Decision', 'Location', 'Uploader', 'Reviewer', 'Reason', 'When']);
+            fputcsv($handle, ['File', 'Version', 'Decision', 'Location', 'Uploader', 'Reviewer', 'Reason', 'When']);
 
             foreach ($history as $review) {
                 fputcsv($handle, [
                     $review->document_name,
+                    $review->version_number ?? '',
                     ucfirst($review->decision),
                     $review->folder->name ?? 'Drive root',
                     $review->uploader->name ?? 'Deleted user',
@@ -400,6 +401,8 @@ class Approvals extends Component
 
     public function render()
     {
+        $this->shownVersions += $this->pending->mapWithKeys(fn (Document $document) => [$document->id => $document->versionAwaitingReview()])->all();
+
         return view('livewire.drive.approvals');
     }
 }

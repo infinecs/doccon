@@ -113,6 +113,10 @@
             @endif
         </div>
 
+        @error('review')
+            <p class="mt-4 rounded-md bg-amber-50 px-4 py-2 text-sm text-amber-800 ring-1 ring-inset ring-amber-200">{{ $message }}</p>
+        @enderror
+
         @if (count($selected) > 0)
             <div class="mt-4 flex items-center justify-between rounded-md bg-primary-50 px-4 py-2 ring-1 ring-primary-200">
                 <p class="text-sm font-medium text-primary-700">{{ count($selected) }} selected</p>
@@ -152,12 +156,16 @@
                     </thead>
                     <tbody class="divide-y divide-gray-100">
                         @foreach ($this->pending as $document)
-                            @php $isAging = $document->created_at->diffInHours(now()) >= \App\Livewire\Drive\Approvals::AGING_HOURS; @endphp
+                            @php
+                                $submittedAt = $document->submittedAt();
+                                $isAging = $submittedAt->diffInHours(now()) >= \App\Livewire\Drive\Approvals::AGING_HOURS;
+                                $canReview = auth()->user()->can('review', $document);
+                            @endphp
                             <tr wire:key="pending-{{ $document->id }}" @class(['bg-amber-50/40' => $isAging])>
                                 <td class="px-4 py-3">
-                                    @unless ($document->user_id === auth()->id())
+                                    @if ($canReview)
                                         <input type="checkbox" wire:model.live="selected" value="{{ $document->id }}" class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500">
-                                    @endunless
+                                    @endif
                                 </td>
                                 <td class="px-4 py-3">
                                     <div class="flex items-center gap-2 min-w-0">
@@ -169,16 +177,24 @@
                                             </span>
                                         @endif
                                     </div>
+                                    @if ($document->pendingVersion)
+                                        <p class="mt-0.5 pl-7 text-xs text-gray-500">
+                                            New version {{ $document->pendingVersion->version_number }} &middot; replaces
+                                            <a href="{{ route('documents.download', $document) }}" class="font-medium text-primary-700 hover:text-primary-900">version {{ $document->current_version }}</a>
+                                        </p>
+                                    @elseif ($document->current_version > 1)
+                                        <p class="mt-0.5 pl-7 text-xs text-gray-500">Version {{ $document->current_version }}</p>
+                                    @endif
                                 </td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $document->folder?->name ?? 'Drive root' }}</td>
-                                <td class="px-4 py-3 text-sm text-gray-500">{{ $document->user->name }}</td>
-                                <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $document->created_at->format('M j, Y g:i A') }}">{{ $document->created_at->diffForHumans() }}</td>
+                                <td class="px-4 py-3 text-sm text-gray-500">{{ $document->submitter()->name }}</td>
+                                <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $submittedAt->format('M j, Y g:i A') }}">{{ $submittedAt->diffForHumans() }}</td>
                                 <td class="px-4 py-3">
-                                    @if ($document->user_id === auth()->id())
+                                    @if (! $canReview)
                                         <span class="text-xs text-gray-400">Awaiting another approver</span>
                                     @else
                                         <div class="flex items-center justify-end gap-3">
-                                            <a href="{{ route('documents.download', $document) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">View</a>
+                                            <a href="{{ $document->pendingVersion ? route('documents.versions.download', [$document, $document->pendingVersion]) : route('documents.download', $document) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">View</a>
                                             <button type="button" wire:click="approve({{ $document->id }})" class="text-sm font-medium text-green-700 hover:text-green-900">Approve</button>
                                             <button type="button" wire:click="startReject({{ $document->id }})" class="text-sm font-medium text-red-600 hover:text-red-800">Reject</button>
                                         </div>
@@ -249,6 +265,9 @@
                                     <div class="flex items-center gap-2 min-w-0">
                                         <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                                         <span class="truncate text-sm text-gray-900">{{ $review->document_name }}</span>
+                                        @if ($review->version_number > 1)
+                                            <span class="shrink-0 text-xs text-gray-500">Version {{ $review->version_number }}</span>
+                                        @endif
                                     </div>
                                     @if (! $review->isApproved() && $review->reason)
                                         <p class="mt-0.5 pl-7 text-xs text-gray-500">Reason: {{ $review->reason }}</p>

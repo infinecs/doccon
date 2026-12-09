@@ -140,7 +140,7 @@ class AuditLog extends Component
             'type' => 'approval',
             'badge' => ucfirst($review->decision),
             'color' => $review->isApproved() ? 'green' : 'red',
-            'summary' => "{$review->document_name} — {$review->reviewer?->name} ".$review->decision." ".($review->uploader?->name ? "{$review->uploader->name}'s upload" : 'an upload'),
+            'summary' => $review->document_name.($review->version_number > 1 ? " (version {$review->version_number})" : '')." — {$review->reviewer?->name} ".$review->decision." ".($review->uploader?->name ? "{$review->uploader->name}'s upload" : 'an upload'),
             'actor_id' => $review->reviewer_id,
             'actor_name' => $review->reviewer->name ?? 'Deleted user',
             'created_at' => $review->created_at,

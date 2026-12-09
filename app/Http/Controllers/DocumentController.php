@@ -29,9 +29,9 @@ class DocumentController extends Controller
 
     public function downloadVersion(Document $document, DocumentVersion $version)
     {
-        Gate::authorize('view', $document);
-
         abort_unless($version->document_id === $document->id, 404);
+        Gate::authorize('viewVersion', [$document, $version]);
+
         abort_unless(Storage::disk('local')->exists($version->path), 404);
 
         return Storage::disk('local')->download($version->path, $document->original_name);
@@ -49,9 +49,9 @@ class DocumentController extends Controller
 
     public function previewVersion(Document $document, DocumentVersion $version)
     {
-        Gate::authorize('view', $document);
-
         abort_unless($version->document_id === $document->id, 404);
+        Gate::authorize('viewVersion', [$document, $version]);
+
         abort_unless(in_array($document->previewKind(), ['image', 'pdf', 'text'], true), 404);
         abort_unless(Storage::disk('local')->exists($version->path), 404);
 

@@ -17,8 +17,8 @@ use App\Models\Tag;
 use App\Models\Team;
 use App\Models\User;
 use App\Notifications\DocumentCommented;
-use App\Notifications\DocumentPendingApproval;
 use App\Notifications\FolderAccessGranted;
+use App\Services\DocumentVersioning;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
@@ -190,6 +190,7 @@ class Index extends Component
                 ...($this->isSearching ? ['parent'] : []),
             ])
             ->get()
+            ->each(fn (Folder $folder) => $this->isSearching ? null : $folder->setRelation('parent', $this->currentFolder))
             ->filter(fn (Folder $folder) => $folder->userHasAccess($user))
             ->values();
     }
@@ -204,6 +205,7 @@ class Index extends Component
             $canApprove = $this->currentFolder ? $this->currentFolder->userCanApprove($user) : $user->canApprove();
 
             return Document::query()
+                ->withoutContent()
                 ->where('folder_id', $this->folderId)
                 ->when(! $canApprove, function ($query) use ($user) {
                     $query->where(function ($query) use ($user) {
@@ -213,9 +215,10 @@ class Index extends Component
                 })
                 ->when($this->tagFilter !== '', fn ($query) => $query->whereHas('tags', fn ($query) => $query->where('tags.id', $this->tagFilter)))
                 ->withCount('comments')
-                ->with(['user', 'approver', 'tags', 'flags' => fn ($query) => $query->where('user_id', $user->id)])
+                ->with(['user', 'approver', 'latestVersion', 'tags', 'flags' => fn ($query) => $query->where('user_id', $user->id)])
                 ->latest()
-                ->get();
+                ->get()
+                ->each(fn (Document $document) => $document->setRelation('folder', $this->currentFolder));
         }
 
         return Document::query()
@@ -226,7 +229,7 @@ class Index extends Component
             ->when($this->tagFilter !== '', fn ($query) => $query->whereHas('tags', fn ($query) => $query->where('tags.id', $this->tagFilter)))
             ->tap(fn ($query) => $this->applyAdvancedFilters($query))
             ->withCount('comments')
-            ->with(['user', 'approver', 'folder', 'tags', 'flags' => fn ($query) => $query->where('user_id', $user->id)])
+            ->with(['user', 'approver', 'latestVersion', 'folder', 'tags', 'flags' => fn ($query) => $query->where('user_id', $user->id)])
             ->latest()
             ->get()
             ->filter(function (Document $document) use ($user) {
@@ -299,6 +302,56 @@ class Index extends Component
         $unpinnedDocuments = $sort($documentItems->filter(fn ($item) => $item['pinned_at'] === null))->values();
 
         return $pinnedFolders->concat($unpinnedFolders)->concat($pinnedDocuments)->concat($unpinnedDocuments);
+    }
+
+    /**
+     * What the page's one right-click menu needs to know about each listed item, by key.
+     * "can" only decides which actions are offered; every action checks access itself.
+     */
+    #[Computed]
+    public function menuItems(): array
+    {
+        $user = Auth::user();
+        $allowed = fn (array $abilities, $model) => array_values(array_filter($abilities, fn (string $ability) => $user->can($ability, $model)));
+
+        return $this->items->mapWithKeys(function (array $item) use ($user, $allowed) {
+            $model = $item['model'];
+
+            $details = [
+                'key' => $item['key'],
+                'id' => $model->id,
+                'type' => $item['type'],
+                'name' => $item['name'],
+                'favorite' => $item['is_favorite'],
+                'pinned' => $item['pinned_at'] !== null,
+            ];
+
+            if ($model instanceof Folder) {
+                return [$item['key'] => $details + [
+                    'subtitle' => "{$model->children_count} folders · {$model->documents_count} files",
+                    'url' => route('drive.index', ['folder' => $model->id]),
+                    'color' => $model->color,
+                    'can' => $allowed(['manage', 'share', 'organize', 'duplicate', 'delete'], $model),
+                ]];
+            }
+
+            $can = $allowed(['addVersion', 'share', 'organize', 'duplicate', 'delete'], $model);
+
+            if ($model->isRejected() && ($model->user_id === $user->id || $user->isAdmin())) {
+                $can[] = 'resubmit';
+            }
+
+            return [$item['key'] => $details + [
+                'subtitle' => "Version {$model->current_version} · ".($model->size >= 1024 * 1024
+                    ? number_format($model->size / 1024 / 1024, 1).' MB'
+                    : number_format($model->size / 1024, 1).' KB'),
+                'url' => route('documents.download', $model),
+                'extension' => Str::lower(pathinfo($model->original_name, PATHINFO_EXTENSION)),
+                'previewable' => $model->isPreviewable(),
+                'comments' => $model->comments_count,
+                'can' => $can,
+            ]];
+        })->all();
     }
 
     #[Computed]
@@ -376,9 +429,17 @@ class Index extends Component
     #[Computed]
     public function versionHistoryVersions()
     {
-        return $this->versionHistoryId
-            ? DocumentVersion::where('document_id', $this->versionHistoryId)->with('uploadedBy')->orderByDesc('version_number')->get()
-            : collect();
+        $document = $this->versionHistoryDocument;
+
+        if (! $document) {
+            return collect();
+        }
+
+        $seesUnapproved = Gate::allows('viewUnapproved', $document);
+
+        return $document->versions()->with(['uploadedBy', 'reviewer'])->get()
+            ->filter(fn (DocumentVersion $version) => $seesUnapproved || $version->isApproved())
+            ->values();
     }
 
     #[Computed]
@@ -574,27 +635,6 @@ class Index extends Component
         }
 
         unset($this->items);
-    }
-
-    public function toggleSelected(string $key): void
-    {
-        if (($index = array_search($key, $this->selected)) !== false) {
-            array_splice($this->selected, $index, 1);
-        } else {
-            $this->selected[] = $key;
-        }
-    }
-
-    public function toggleSelectAll(): void
-    {
-        $allKeys = $this->items->pluck('key')->all();
-
-        $this->selected = count($this->selected) >= count($allKeys) ? [] : $allKeys;
-    }
-
-    public function clearSelection(): void
-    {
-        $this->selected = [];
     }
 
     public function deleteSelected(): void
@@ -1285,7 +1325,7 @@ class Index extends Component
             ]);
 
             if (! $autoApproved) {
-                $this->notifyApprovers($document);
+                app(DocumentVersioning::class)->notifyApprovers($document);
             }
         }
 
@@ -1312,60 +1352,20 @@ class Index extends Component
     }
 
     /**
-     * Notify whoever is eligible to review this document: the folder's configured
-     * approvers if it has any, otherwise every manager-and-above in the system.
-     */
-    protected function notifyApprovers(Document $document): void
-    {
-        $source = $document->folder?->accessSource();
-
-        if ($source && $source->approvers()->exists()) {
-            $approvers = $source->approvers()->with(['user', 'team.members'])->get()
-                ->flatMap(fn (FolderPermission $permission) => $permission->isTeamGrant() ? $permission->team->members : [$permission->user])
-                ->unique('id');
-        } else {
-            $approvers = User::whereIn('role', [User::ROLE_MANAGER, User::ROLE_ADMIN, User::ROLE_SUPERADMIN])->get();
-        }
-
-        $approvers->where('id', '!=', $document->user_id)
-            ->each(fn (User $user) => $user->notify(new DocumentPendingApproval($document)));
-    }
-
-    /**
-     * Uploading a file whose name matches an existing document in the same folder
-     * supersedes it instead of creating a duplicate: the old content is archived as a
-     * version and the document is updated in place, pending re-approval.
+     * Uploading a file whose name matches an existing document in the same folder adds a
+     * version to it instead of creating a duplicate.
      */
     protected function addDocumentVersion(Document $document, TemporaryUploadedFile $upload): void
     {
         Gate::authorize('organize', $document);
 
-        DocumentVersion::create([
-            'document_id' => $document->id,
-            'version_number' => $document->current_version,
-            'path' => $document->path,
-            'mime_type' => $document->mime_type,
-            'size' => $document->size,
-            'uploaded_by' => $document->user_id,
-        ]);
-
-        $hash = hash_file('sha256', $upload->getRealPath());
-        $newPath = $upload->store('documents', 'local');
-        $autoApproved = Auth::user()->isSuperAdmin();
-
-        $document->update([
-            'path' => $newPath,
-            'mime_type' => $upload->getMimeType(),
-            'size' => $upload->getSize(),
-            'content_hash' => $hash,
-            'current_version' => $document->current_version + 1,
-            'status' => $autoApproved ? Document::STATUS_APPROVED : Document::STATUS_PENDING,
-            'approved_by' => null,
-            'approved_at' => $autoApproved ? now() : null,
-            'rejection_reason' => null,
-        ]);
-
-        $document->update(['content' => $document->extractSearchableContent()]);
+        app(DocumentVersioning::class)->submit(
+            $document,
+            $upload->store('documents', 'local'),
+            $upload->getMimeType(),
+            $upload->getSize(),
+            Auth::user(),
+        );
 
         DocumentActivity::create([
             'folder_id' => $document->folder_id,
@@ -1374,10 +1374,6 @@ class Index extends Component
             'action' => DocumentActivity::ACTION_VERSIONED,
             'user_id' => Auth::id(),
         ]);
-
-        if (! $autoApproved) {
-            $this->notifyApprovers($document->fresh());
-        }
     }
 
     public function openNewVersion(int $id): void
@@ -1770,30 +1766,19 @@ class Index extends Component
         unset($this->shareLinksList);
     }
 
+    /**
+     * Bring back a version from the history, or resubmit a rejected one. Its content is
+     * submitted as a new version, so it needs approval like any other.
+     */
     public function restoreVersion(int $documentId, int $versionId): void
     {
         $document = Document::findOrFail($documentId);
-        Gate::authorize('organize', $document);
+        Gate::authorize('addVersion', $document);
 
         $version = DocumentVersion::where('document_id', $document->id)->findOrFail($versionId);
+        abort_if($version->isPending(), 404);
 
-        DocumentVersion::create([
-            'document_id' => $document->id,
-            'version_number' => $document->current_version,
-            'path' => $document->path,
-            'mime_type' => $document->mime_type,
-            'size' => $document->size,
-            'uploaded_by' => $document->user_id,
-        ]);
-
-        $document->update([
-            'path' => $version->path,
-            'mime_type' => $version->mime_type,
-            'size' => $version->size,
-            'current_version' => $document->current_version + 1,
-        ]);
-
-        $document->update(['content' => $document->extractSearchableContent()]);
+        app(DocumentVersioning::class)->submit($document, $version->path, $version->mime_type, $version->size, Auth::user());
 
         DocumentActivity::create([
             'folder_id' => $document->folder_id,
@@ -1803,7 +1788,7 @@ class Index extends Component
             'user_id' => Auth::id(),
         ]);
 
-        unset($this->versionHistoryVersions, $this->documents, $this->items);
+        unset($this->versionHistoryDocument, $this->versionHistoryVersions, $this->documents, $this->items);
     }
 
     public function deleteDocument(int $id): void
@@ -1855,7 +1840,7 @@ class Index extends Component
         ]);
 
         if (! $autoApproved) {
-            $this->notifyApprovers($document->fresh());
+            app(DocumentVersioning::class)->notifyApprovers($document->fresh());
         }
 
         unset($this->documents, $this->items);

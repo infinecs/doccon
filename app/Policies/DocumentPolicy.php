@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\Document;
+use App\Models\DocumentVersion;
 use App\Models\User;
 
 class DocumentPolicy
@@ -20,10 +21,31 @@ class DocumentPolicy
             return false;
         }
 
-        if ($document->isApproved()) {
-            return true;
-        }
+        return $document->isApproved() || $this->canApproveIn($user, $document);
+    }
 
+    /**
+     * Determine whether the user can see versions that were never approved: ones that are
+     * pending, rejected, or replaced before anyone reviewed them.
+     */
+    public function viewUnapproved(User $user, Document $document): bool
+    {
+        return $this->view($user, $document)
+            && ($document->user_id === $user->id || $this->canApproveIn($user, $document));
+    }
+
+    /**
+     * Determine whether the user can download a version from the document's history.
+     */
+    public function viewVersion(User $user, Document $document, DocumentVersion $version): bool
+    {
+        return $version->isApproved()
+            ? $this->view($user, $document)
+            : $this->viewUnapproved($user, $document);
+    }
+
+    protected function canApproveIn(User $user, Document $document): bool
+    {
         return $document->folder
             ? $document->folder->userCanApprove($user)
             : $user->canApprove();
@@ -38,17 +60,16 @@ class DocumentPolicy
     }
 
     /**
-     * Determine whether the user can approve or reject the document.
+     * Determine whether the user can approve or reject the document, or the new version
+     * waiting on it. Nobody reviews their own document or a version they uploaded.
      */
     public function review(User $user, Document $document): bool
     {
-        if ($document->user_id === $user->id) {
+        if ($document->user_id === $user->id || $document->submitter()->id === $user->id) {
             return false;
         }
 
-        return $document->folder
-            ? $document->folder->userCanApprove($user)
-            : $user->canApprove();
+        return $this->canApproveIn($user, $document);
     }
 
     /**

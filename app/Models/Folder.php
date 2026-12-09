@@ -20,6 +20,56 @@ class Folder extends Model
         'deleted_by',
     ];
 
+    /**
+     * Answers about who can access this folder, kept because a page asks the same ones for
+     * every file it lists. They're dropped whenever any access list changes.
+     *
+     * @var array<string, mixed>
+     */
+    protected array $accessAnswers = [];
+
+    protected int $accessAnswersFrom = 0;
+
+    protected static int $accessChanges = 0;
+
+    protected static function booted(): void
+    {
+        // Moving a folder or giving it a new owner changes who can open it.
+        static::saved(function (Folder $folder) {
+            if ($folder->wasChanged('parent_id')) {
+                $folder->unsetRelation('parent');
+            }
+
+            static::forgetAccessAnswers();
+        });
+        static::deleted(fn () => static::forgetAccessAnswers());
+    }
+
+    public static function forgetAccessAnswers(): void
+    {
+        static::$accessChanges++;
+    }
+
+    /**
+     * @template T
+     *
+     * @param  callable(): T  $answer
+     * @return T
+     */
+    protected function rememberAccess(string $question, callable $answer): mixed
+    {
+        if ($this->accessAnswersFrom !== static::$accessChanges) {
+            $this->accessAnswers = [];
+            $this->accessAnswersFrom = static::$accessChanges;
+        }
+
+        if (! array_key_exists($question, $this->accessAnswers)) {
+            $this->accessAnswers[$question] = $answer();
+        }
+
+        return $this->accessAnswers[$question];
+    }
+
     public function deletedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'deleted_by');
@@ -81,13 +131,7 @@ class Folder extends Model
      */
     public function accessSource(): ?Folder
     {
-        $folder = $this;
-
-        while ($folder !== null && ! $folder->permissions()->exists()) {
-            $folder = $folder->parent;
-        }
-
-        return $folder;
+        return $this->rememberAccess('source', fn () => $this->permissions()->exists() ? $this : $this->parent?->accessSource());
     }
 
     /**
@@ -125,13 +169,17 @@ class Folder extends Model
     {
         $source = $this->accessSource();
 
-        if ($source === null) {
-            return null;
-        }
+        return $source?->rememberAccess("level-{$user->id}", fn () => $source->grantedAccessLevel($user));
+    }
 
+    /**
+     * The highest access level this folder's own access list gives the user.
+     */
+    protected function grantedAccessLevel(User $user): ?string
+    {
         $teamIds = $user->teams()->pluck('teams.id');
 
-        $levels = $source->permissions()
+        $levels = $this->permissions()
             ->where(function ($query) use ($user, $teamIds) {
                 $query->where('user_id', $user->id);
 
@@ -191,6 +239,11 @@ class Folder extends Model
     }
 
     public function userCanApprove(User $user): bool
+    {
+        return $this->rememberAccess("approve-{$user->id}", fn () => $this->determineCanApprove($user));
+    }
+
+    protected function determineCanApprove(User $user): bool
     {
         if ($this->userCanApproveDirectly($user)) {
             return true;

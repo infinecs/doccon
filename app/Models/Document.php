@@ -2,12 +2,15 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use ZipArchive;
@@ -45,6 +48,8 @@ class Document extends Model
         'rejection_reason',
         'deleted_by',
         'current_version',
+        'version_uploaded_by',
+        'version_uploaded_at',
     ];
 
     protected function casts(): array
@@ -52,6 +57,7 @@ class Document extends Model
         return [
             'size' => 'integer',
             'approved_at' => 'datetime',
+            'version_uploaded_at' => 'datetime',
         ];
     }
 
@@ -90,6 +96,69 @@ class Document extends Model
         return $this->hasMany(DocumentVersion::class)->orderByDesc('version_number');
     }
 
+    /**
+     * A new version of this (approved) document that's waiting for approval. There's at
+     * most one: submitting another withdraws it.
+     */
+    public function pendingVersion(): HasOne
+    {
+        return $this->hasOne(DocumentVersion::class)->where('status', DocumentVersion::STATUS_PENDING);
+    }
+
+    public function latestVersion(): HasOne
+    {
+        return $this->hasOne(DocumentVersion::class)->latestOfMany('version_number');
+    }
+
+    public function versionUploader(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'version_uploaded_by');
+    }
+
+    /**
+     * The version submitted since the current one, if any: still pending, or rejected.
+     */
+    public function newerVersion(): ?DocumentVersion
+    {
+        $latest = $this->latestVersion;
+
+        return $latest && $latest->version_number > $this->current_version ? $latest : null;
+    }
+
+    public function nextVersionNumber(): int
+    {
+        return max($this->current_version, (int) $this->versions()->max('version_number')) + 1;
+    }
+
+    /**
+     * Documents with something to review: never approved, or with a new version waiting.
+     */
+    public function scopeAwaitingReview(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query->where('status', self::STATUS_PENDING)->orWhereHas('pendingVersion'));
+    }
+
+    /**
+     * The number of the version a reviewer would be deciding on, or null if there's none.
+     */
+    public function versionAwaitingReview(): ?int
+    {
+        return $this->pendingVersion?->version_number ?? ($this->isPending() ? $this->current_version : null);
+    }
+
+    /**
+     * Who submitted the content that's up for review (or the current content if none is).
+     */
+    public function submitter(): User
+    {
+        return ($this->pendingVersion ? $this->pendingVersion->uploadedBy : $this->versionUploader) ?? $this->user;
+    }
+
+    public function submittedAt(): Carbon
+    {
+        return ($this->pendingVersion ? $this->pendingVersion->uploaded_at : $this->version_uploaded_at) ?? $this->created_at;
+    }
+
     public function tags(): BelongsToMany
     {
         return $this->belongsToMany(Tag::class)->withTimestamps();
@@ -103,6 +172,16 @@ class Document extends Model
     public function accesses(): HasMany
     {
         return $this->hasMany(DocumentAccess::class)->latest();
+    }
+
+    /**
+     * Leave out the extracted text, which can be 200 KB per document, for lists that don't use it.
+     */
+    public function scopeWithoutContent(Builder $query): void
+    {
+        $columns = ['id', ...array_diff($this->fillable, ['content']), 'created_at', 'updated_at', 'deleted_at'];
+
+        $query->select($query->qualifyColumns($columns));
     }
 
     public function isPending(): bool

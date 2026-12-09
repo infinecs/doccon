@@ -7,6 +7,107 @@
             dragging: false,
             dragCounter: 0,
             canContribute: @js(! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user())),
+            {{-- Selection lives in the browser so it responds instantly; Livewire sends it along with the next action. --}}
+            isSelected(key) {
+                return $wire.selected.includes(key);
+            },
+            toggleSelected(key) {
+                $wire.selected = this.isSelected(key)
+                    ? $wire.selected.filter(k => k !== key)
+                    : [...$wire.selected, key];
+            },
+
+            {{-- Clicking, dragging and the menu, shared by every file and folder on the page. --}}
+            menu: { open: false, copied: false, x: 0, y: 0, item: { can: [] } },
+            selectedBefore: null,
+            dropTarget: null,
+            findItem(key) {
+                return JSON.parse(this.$refs.items.dataset.items)[key];
+            },
+            clickItem(event, key) {
+                if (event.detail < 2) {
+                    this.selectedBefore = [...$wire.selected];
+                    this.toggleSelected(key);
+                    return;
+                }
+                // The first click of a double-click already selected the item, so undo that before opening.
+                if (this.selectedBefore) $wire.selected = this.selectedBefore;
+                this.selectedBefore = null;
+                const item = this.findItem(key);
+                if (item.type === 'folder') {
+                    $wire.openFolder(item.id);
+                } else if (item.previewable) {
+                    $wire.openPreview(item.id);
+                } else {
+                    window.location.href = item.url;
+                }
+            },
+            dragItem(event, key) {
+                this.menu.open = false;
+                event.dataTransfer.effectAllowed = 'move';
+                const keys = this.isSelected(key) && $wire.selected.length > 1 ? $wire.selected : [key];
+                event.dataTransfer.setData('text/plain', JSON.stringify(keys));
+            },
+            dropOnFolder(event, key) {
+                this.dropTarget = null;
+                let keys = [];
+                try { keys = JSON.parse(event.dataTransfer.getData('text/plain')) } catch (e) {}
+                keys = keys.filter(k => k !== key);
+                if (keys.length) $wire.moveItemsToFolder(keys, this.findItem(key).id);
+            },
+            isFile() {
+                return this.menu.item.type === 'document';
+            },
+            can(ability) {
+                return this.menu.item.can.includes(ability);
+            },
+            hasMenuOpen(key) {
+                return this.menu.open && this.menu.item.key === key;
+            },
+            openMenuBelow(key, button) {
+                const rect = button.getBoundingClientRect();
+                this.openMenuAt(key, rect.left, rect.bottom + 4);
+            },
+            openMenuAt(key, x, y) {
+                this.menu = { open: true, copied: false, x, y, item: this.findItem(key) };
+                this.$nextTick(() => {
+                    const el = this.$refs.menu;
+                    this.menu.x = Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8));
+                    this.menu.y = Math.max(8, Math.min(y, window.innerHeight - el.offsetHeight - 8));
+                    el.focus({ preventScroll: true });
+                });
+            },
+            moveMenuFocus(step) {
+                const items = [...this.$refs.menu.querySelectorAll('[role=menuitem]')].filter(el => el.offsetParent);
+                const current = items.indexOf(document.activeElement);
+                items.at(current === -1 && step < 0 ? -1 : (current + step) % items.length).focus();
+            },
+            menuAction(method, argument) {
+                this.menu.open = false;
+                $wire.call(method, argument);
+            },
+            downloadMenuItem() {
+                this.menu.open = false;
+                if (this.isFile()) {
+                    window.location.href = this.menu.item.url;
+                } else {
+                    $wire.downloadFolder(this.menu.item.id);
+                }
+            },
+            setMenuFolderColor(color) {
+                this.menu.item.color = color;
+                $wire.setFolderColor(this.menu.item.id, color);
+            },
+            linkCopied(url) {
+                try { navigator.clipboard.writeText(url) } catch (e) {}
+                const menu = this.menu;
+                menu.copied = true;
+                setTimeout(() => { menu.copied = false; menu.open = false }, 1200);
+            },
+            shareLinkCopied(link) {
+                this.linkCopied(link.url);
+                if (link.created) this.menu.open = false;
+            },
         }"
         x-effect="localStorage.setItem('drive-view', view)"
         @dragenter.prevent="if ($event.dataTransfer.types.includes('Files')) { dragCounter++; dragging = true }"
@@ -27,6 +128,10 @@
         >
             <p class="text-sm font-medium" :class="canContribute ? 'text-primary-700' : 'text-gray-500'" x-text="canContribute ? 'Drop files to upload' : 'You only have view access to this folder'"></p>
         </div>
+
+    <x-drive.menu-icons />
+    <div x-ref="items" data-items="{{ json_encode($this->menuItems) }}" hidden></div>
+    <x-drive.item-menu />
 
     <h1 class="text-xl font-semibold text-gray-900">Drive</h1>
 
@@ -197,33 +302,36 @@
         ];
     @endphp
 
-    @if (count($selected) > 0)
-        <div class="mt-4 flex items-center justify-between rounded-md bg-primary-50 px-4 py-2 ring-1 ring-primary-200">
-            <p class="text-sm font-medium text-primary-700">{{ count($selected) }} selected</p>
-            <div class="flex items-center gap-4">
-                <button type="button" wire:click="bulkDownload" class="text-sm font-medium text-primary-700 hover:text-primary-900">
-                    Download
-                </button>
-                <button type="button" wire:click="openBulkTag" class="text-sm font-medium text-primary-700 hover:text-primary-900">
-                    Tag
-                </button>
-                <button
-                    type="button"
-                    @click="$dispatch('confirm-modal', {
-                        title: 'Delete selected items?',
-                        message: 'Move {{ count($selected) }} selected item(s) to Trash? You can restore them later.',
-                        confirmLabel: 'Delete',
-                        action: 'deleteSelected',
-                        params: [],
-                    })"
-                    class="text-sm font-medium text-red-600 hover:text-red-800"
-                >
-                    Delete
-                </button>
-                <button type="button" wire:click="clearSelection" class="text-sm font-medium text-gray-600 hover:text-gray-800">Clear selection</button>
-            </div>
+    {{-- Always rendered so its space is reserved and selecting an item doesn't push the list down. --}}
+    <div
+        class="mt-4 flex items-center justify-between rounded-md bg-primary-50 px-4 py-2 ring-1 ring-primary-200"
+        style="visibility: hidden"
+        :style="{ visibility: $wire.selected.length > 0 ? 'visible' : 'hidden' }"
+    >
+        <p class="text-sm font-medium text-primary-700"><span x-text="$wire.selected.length">0</span> selected</p>
+        <div class="flex items-center gap-4">
+            <button type="button" wire:click="bulkDownload" class="text-sm font-medium text-primary-700 hover:text-primary-900">
+                Download
+            </button>
+            <button type="button" wire:click="openBulkTag" class="text-sm font-medium text-primary-700 hover:text-primary-900">
+                Tag
+            </button>
+            <button
+                type="button"
+                @click="$dispatch('confirm-modal', {
+                    title: 'Delete selected items?',
+                    message: 'Move ' + $wire.selected.length + ' selected item(s) to Trash? You can restore them later.',
+                    confirmLabel: 'Delete',
+                    action: 'deleteSelected',
+                    params: [],
+                })"
+                class="text-sm font-medium text-red-600 hover:text-red-800"
+            >
+                Delete
+            </button>
+            <button type="button" @click="$wire.selected = []" class="text-sm font-medium text-gray-600 hover:text-gray-800">Clear selection</button>
         </div>
-    @endif
+    </div>
 
     @if ($this->items->isEmpty())
         <div class="mt-6 flex flex-col items-center justify-center rounded-lg bg-white px-6 py-16 text-center ring-1 ring-gray-200">
@@ -243,14 +351,18 @@
         </div>
     @else
         {{-- Grid --}}
-        <div x-show="view === 'grid'" x-cloak class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+        <div x-show="view === 'grid'" x-cloak wire:loading.class.delay.shortest="opacity-50" wire:target="openFolder" class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             @foreach ($this->items as $item)
                 @php $folder = $item['type'] === 'folder' ? $item['model'] : null; @endphp
                 @php $document = $item['type'] === 'document' ? $item['model'] : null; @endphp
-                @php $itemSelected = in_array($item['key'], $selected); @endphp
-                <div wire:key="grid-{{ $item['key'] }}" class="group relative rounded-lg bg-white p-4 ring-1 {{ $itemSelected ? 'bg-primary-50 ring-2 ring-primary-500' : 'ring-gray-200 hover:ring-primary-300' }}">
+                <div
+                    wire:key="grid-{{ $item['key'] }}"
+                    @contextmenu.prevent="openMenuAt('{{ $item['key'] }}', $event.clientX, $event.clientY)"
+                    class="group relative rounded-lg bg-white p-4 ring-1"
+                    :class="isSelected(@js($item['key'])) ? 'bg-primary-50 ring-2 ring-primary-500' : 'ring-gray-200 hover:ring-primary-300'"
+                >
                     @if ($folder)
-                        <x-drive.folder-menu :folder="$folder" :selected="$itemSelected" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null">
+                        <x-drive.item :item="$item">
                             <svg class="size-8 shrink-0 {{ $folderColorClasses[$folder->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
                             <span class="min-w-0 flex-1">
                                 <span class="flex items-center gap-1">
@@ -267,20 +379,14 @@
                                     </span>
                                 @endif
                             </span>
-                        </x-drive.folder-menu>
+                        </x-drive.item>
                     @else
-                        <x-drive.document-menu :document="$document" :selected="$itemSelected" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null">
+                        <x-drive.item :item="$item">
                             <svg class="size-8 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                             <span class="min-w-0 flex-1">
                                 <span class="block truncate text-sm font-medium text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
                                 <span class="mt-1 block">
-                                    @if ($document->isApproved())
-                                        <span class="inline-flex items-center rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-200">Approved</span>
-                                    @elseif ($document->isRejected())
-                                        <span class="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200">Rejected</span>
-                                    @else
-                                        <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">Pending approval</span>
-                                    @endif
+                                    <x-drive.document-status :document="$document" />
                                 </span>
                                 @if ($item['location'])
                                     <span class="mt-0.5 flex items-center gap-1 text-xs text-gray-400">
@@ -299,22 +405,26 @@
                                     </span>
                                 @endif
                             </span>
-                        </x-drive.document-menu>
+                        </x-drive.item>
                     @endif
                 </div>
             @endforeach
         </div>
 
         {{-- List --}}
-        <div x-show="view === 'list'" x-cloak class="mt-4 rounded-lg bg-white ring-1 ring-gray-200">
+        <div x-show="view === 'list'" x-cloak wire:loading.class.delay.shortest="opacity-50" wire:target="openFolder" class="mt-4 rounded-lg bg-white ring-1 ring-gray-200">
             <table class="min-w-full divide-y divide-gray-200">
                 <thead class="bg-gray-50">
                     <tr>
                         <th class="w-10 rounded-tl-lg px-4 py-2.5">
+                            @php $itemKeys = $this->items->pluck('key')->values()->all(); @endphp
+                            {{-- Keyed by its items so it starts fresh whenever the list changes. --}}
                             <input
                                 type="checkbox"
-                                wire:click="toggleSelectAll"
-                                @checked(count($selected) > 0 && count($selected) >= $this->items->count())
+                                wire:key="select-all-{{ md5(implode(',', $itemKeys)) }}"
+                                x-data="{ keys: @js($itemKeys) }"
+                                @change="$wire.selected = $wire.selected.length >= keys.length ? [] : [...keys]"
+                                :checked="$wire.selected.length > 0 && $wire.selected.length >= keys.length"
                                 class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
                             >
                         </th>
@@ -351,37 +461,31 @@
                     @foreach ($this->items as $item)
                         @php $folder = $item['type'] === 'folder' ? $item['model'] : null; @endphp
                         @php $document = $item['type'] === 'document' ? $item['model'] : null; @endphp
-                        @php $itemSelected = in_array($item['key'], $selected); @endphp
                         <tr
                             wire:key="list-{{ $item['key'] }}"
-                            @contextmenu.prevent="Alpine.$data($el.querySelector('[data-item-menu]')).openAtCursor($event)"
-                            class="{{ $itemSelected ? 'bg-primary-50' : 'hover:bg-gray-50' }} [&:last-child>td:first-child]:rounded-bl-lg [&:last-child>td:last-child]:rounded-br-lg"
+                            @contextmenu.prevent="openMenuAt('{{ $item['key'] }}', $event.clientX, $event.clientY)"
+                            :class="isSelected('{{ $item['key'] }}') || hasMenuOpen('{{ $item['key'] }}') ? 'bg-primary-50' : 'hover:bg-gray-50'"
+                            class="[&:last-child>td:first-child]:rounded-bl-lg [&:last-child>td:last-child]:rounded-br-lg"
                         >
                             <td class="px-4 py-3">
-                                <input type="checkbox" wire:model.live="selected" value="{{ $item['key'] }}" class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500">
+                                <input type="checkbox" wire:model="selected" value="{{ $item['key'] }}" class="size-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500">
                             </td>
 
                             @if ($folder)
                                 <td class="px-4 py-3" colspan="1">
-                                    <x-drive.folder-menu :folder="$folder" :selected="$itemSelected" :show-checkbox="false" :show-dots="false" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null" class="flex items-center gap-2 text-left">
+                                    <x-drive.item :item="$item" :show-checkbox="false" :show-dots="false" class="flex items-center gap-2 text-left">
                                         <svg class="size-5 shrink-0 {{ $folderColorClasses[$folder->color] ?? 'text-primary-600' }}" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
                                         <span class="truncate text-sm font-medium text-gray-900">{{ $folder->name }}</span>
                                         @if ($folder->isRestricted())
                                             <svg class="size-3.5 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z" clip-rule="evenodd" /></svg>
                                         @endif
-                                    </x-drive.folder-menu>
+                                    </x-drive.item>
                                     @if ($item['location'])
                                         <p class="mt-0.5 pl-7 text-xs text-gray-400">In {{ $item['location'] }}</p>
                                     @endif
                                 </td>
                                 <td class="px-4 py-3">
-                                    <button
-                                        type="button"
-                                        @click.stop="Alpine.$data($el.closest('tr').querySelector('[data-item-menu]')).openAtCursor($event)"
-                                        class="shrink-0 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-                                    >
-                                        <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 5.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 11.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 17.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" /></svg>
-                                    </button>
+                                    <x-drive.menu-button :key="$item['key']" />
                                 </td>
                                 <td class="px-4 py-3 text-sm text-gray-400">&mdash;</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $folder->user->name }}</td>
@@ -389,12 +493,15 @@
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $folder->children_count }} folders &middot; {{ $folder->documents_count }} files</td>
                             @else
                                 <td class="px-4 py-3">
-                                    <x-drive.document-menu :document="$document" :selected="$itemSelected" :show-checkbox="false" :show-dots="false" :is-favorite="$item['is_favorite']" :is-pinned="$item['pinned_at'] !== null" class="flex items-center gap-2 text-left">
+                                    <x-drive.item :item="$item" :show-checkbox="false" :show-dots="false" class="flex items-center gap-2 text-left">
                                         <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                                         <span class="truncate text-sm text-gray-900" title="{{ $document->original_name }}">{{ $document->original_name }}</span>
-                                    </x-drive.document-menu>
+                                    </x-drive.item>
                                     @if ($document->isRejected() && $document->rejection_reason && $document->user_id === auth()->id())
                                         <p class="mt-0.5 pl-7 text-xs text-red-600">Rejected: {{ $document->rejection_reason }}</p>
+                                    @endif
+                                    @if ($document->newerVersion()?->isRejected() && $document->user_id === auth()->id())
+                                        <p class="mt-0.5 pl-7 text-xs text-red-600">Version {{ $document->newerVersion()->version_number }} rejected: {{ $document->newerVersion()->rejection_reason }}</p>
                                     @endif
                                     @if ($item['location'])
                                         <p class="mt-0.5 pl-7 text-xs text-gray-400">In {{ $item['location'] }}</p>
@@ -411,22 +518,10 @@
                                     @endif
                                 </td>
                                 <td class="px-4 py-3">
-                                    <button
-                                        type="button"
-                                        @click.stop="Alpine.$data($el.closest('tr').querySelector('[data-item-menu]')).openAtCursor($event)"
-                                        class="shrink-0 rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-                                    >
-                                        <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 5.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 11.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5ZM10 17.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z" /></svg>
-                                    </button>
+                                    <x-drive.menu-button :key="$item['key']" />
                                 </td>
                                 <td class="px-4 py-3">
-                                    @if ($document->isApproved())
-                                        <span class="inline-flex items-center rounded-full bg-green-50 px-2 py-0.5 text-xs font-medium text-green-700 ring-1 ring-inset ring-green-200">Approved</span>
-                                    @elseif ($document->isRejected())
-                                        <span class="inline-flex items-center rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 ring-1 ring-inset ring-red-200">Rejected</span>
-                                    @else
-                                        <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">Pending approval</span>
-                                    @endif
+                                    <x-drive.document-status :document="$document" />
                                 </td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $document->user->name }}</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $document->created_at->format('M j, Y g:i A') }}">{{ $document->created_at->diffForHumans() }}</td>
@@ -558,10 +653,17 @@
                 <h2 class="text-lg font-medium text-gray-900">Add new version</h2>
                 <p class="mt-1 truncate text-sm font-medium text-gray-700" title="{{ $this->newVersionDocument->original_name }}">{{ $this->newVersionDocument->original_name }}</p>
                 <p class="mt-1 text-sm text-gray-500">
-                    The file you choose becomes version {{ $this->newVersionDocument->current_version + 1 }}, the latest. The document keeps its name, and version {{ $this->newVersionDocument->current_version }} stays in the version history.
-                    @unless (auth()->user()->isSuperAdmin())
-                        Others can't open the document until the new version is approved.
-                    @endunless
+                    The file you choose becomes version {{ $this->newVersionDocument->nextVersionNumber() }}. The document keeps its name, and version {{ $this->newVersionDocument->current_version }} stays in the version history.
+                    @if (auth()->user()->isSuperAdmin())
+                        It's approved straight away.
+                    @elseif ($this->newVersionDocument->isApproved())
+                        Everyone keeps using version {{ $this->newVersionDocument->current_version }} until the new one is approved.
+                    @else
+                        Others can't open the document until it's approved.
+                    @endif
+                    @if ($this->newVersionDocument->pendingVersion)
+                        It replaces version {{ $this->newVersionDocument->pendingVersion->version_number }}, which is still waiting for approval.
+                    @endif
                 </p>
 
                 <form wire:submit="saveNewVersion" class="mt-4" x-data="{ uploadError: false }">
@@ -818,50 +920,41 @@
                     <h2 class="truncate text-lg font-medium text-gray-900">{{ $this->versionHistoryDocument->original_name }}</h2>
                 </div>
 
+                @php
+                    $historyDocument = $this->versionHistoryDocument;
+                    [$newerVersions, $olderVersions] = $this->versionHistoryVersions->partition(fn ($version) => $version->version_number > $historyDocument->current_version);
+                    $currentUploader = $historyDocument->versionUploader ?? $historyDocument->user;
+                    $currentUploadedAt = $historyDocument->version_uploaded_at ?? $historyDocument->created_at;
+                @endphp
+
                 <ul class="mt-4 max-h-80 space-y-2 overflow-y-auto">
-                    <li class="flex items-center justify-between rounded-md bg-primary-50 px-3 py-2 ring-1 ring-primary-200">
-                        <div>
-                            <p class="text-sm font-medium text-gray-900">Version {{ $this->versionHistoryDocument->current_version }} <span class="font-normal text-primary-700">(current)</span></p>
-                            <p class="text-xs text-gray-500">{{ number_format($this->versionHistoryDocument->size / 1024, 1) }} KB &middot; {{ $this->versionHistoryDocument->updated_at->diffForHumans() }}</p>
-                        </div>
-                        <div class="flex items-center gap-3">
-                            @if ($this->versionHistoryDocument->isPreviewable())
-                                <button type="button" wire:click="openPreview({{ $this->versionHistoryDocument->id }})" class="text-sm font-medium text-primary-700 hover:text-primary-900">Preview</button>
+                    @foreach ($newerVersions as $version)
+                        <x-drive.version-row :document="$historyDocument" :version="$version" wire:key="version-{{ $version->id }}" />
+                    @endforeach
+
+                    <li class="flex items-center justify-between gap-3 rounded-md bg-primary-50 px-3 py-2 ring-1 ring-primary-200">
+                        <div class="min-w-0">
+                            <p class="text-sm font-medium text-gray-900">Version {{ $historyDocument->current_version }} <span class="font-normal text-primary-700">(current{{ $historyDocument->isApproved() ? '' : ', '.($historyDocument->isRejected() ? 'rejected' : 'pending approval') }})</span></p>
+                            <p class="text-xs text-gray-500" title="{{ $currentUploadedAt->format('M j, Y g:i A') }}">{{ number_format($historyDocument->size / 1024, 1) }} KB &middot; {{ $currentUploader->name }} &middot; {{ $currentUploadedAt->diffForHumans() }}</p>
+                            @if ($historyDocument->approver)
+                                <p class="text-xs text-gray-500">{{ $historyDocument->isApproved() ? 'Approved' : 'Rejected' }} by {{ $historyDocument->approver->name }}</p>
                             @endif
-                            <a href="{{ route('documents.download', $this->versionHistoryDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                        </div>
+                        <div class="flex shrink-0 items-center gap-3">
+                            @if ($historyDocument->isPreviewable())
+                                <button type="button" wire:click="openPreview({{ $historyDocument->id }})" class="text-sm font-medium text-primary-700 hover:text-primary-900">Preview</button>
+                            @endif
+                            <a href="{{ route('documents.download', $historyDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
                         </div>
                     </li>
 
-                    @forelse ($this->versionHistoryVersions as $version)
-                        <li class="flex items-center justify-between rounded-md px-3 py-2 hover:bg-gray-50">
-                            <div>
-                                <p class="text-sm font-medium text-gray-900">Version {{ $version->version_number }}</p>
-                                <p class="text-xs text-gray-500">
-                                    {{ number_format($version->size / 1024, 1) }} KB &middot; {{ $version->uploadedBy?->name ?? 'Unknown' }} &middot; {{ $version->created_at->diffForHumans() }}
-                                </p>
-                            </div>
-                            <div class="flex items-center gap-3">
-                                <a href="{{ route('documents.versions.download', [$this->versionHistoryDocument, $version]) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
-                                @can('organize', $this->versionHistoryDocument)
-                                    <button
-                                        type="button"
-                                        @click="$dispatch('confirm-modal', {
-                                            title: 'Restore this version?',
-                                            message: 'Make version {{ $version->version_number }} the current version? The current content will be kept in history.',
-                                            confirmLabel: 'Restore',
-                                            action: 'restoreVersion',
-                                            params: [{{ $this->versionHistoryDocument->id }}, {{ $version->id }}],
-                                        })"
-                                        class="text-sm font-medium text-gray-600 hover:text-gray-800"
-                                    >
-                                        Restore
-                                    </button>
-                                @endcan
-                            </div>
-                        </li>
-                    @empty
-                        <li class="px-3 py-2 text-sm text-gray-500">No earlier versions yet. Right-click the file and choose &ldquo;Add new version&rdquo; to update it.</li>
-                    @endforelse
+                    @foreach ($olderVersions as $version)
+                        <x-drive.version-row :document="$historyDocument" :version="$version" wire:key="version-{{ $version->id }}" />
+                    @endforeach
+
+                    @if ($this->versionHistoryVersions->isEmpty())
+                        <li class="px-3 py-2 text-sm text-gray-500">No other versions yet.@can('addVersion', $historyDocument) Right-click the file and choose &ldquo;Add new version&rdquo; to update it.@endcan</li>
+                    @endif
                 </ul>
 
                 <div class="mt-5 text-right">

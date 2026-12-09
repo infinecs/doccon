@@ -14,6 +14,7 @@ class DocumentReview extends Model
     protected $fillable = [
         'document_id',
         'document_name',
+        'version_number',
         'folder_id',
         'uploaded_by',
         'decision',
@@ -39,6 +40,16 @@ class DocumentReview extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewer_id');
+    }
+
+    /**
+     * The document's name, saying which version was reviewed if it wasn't the first.
+     */
+    public function subject(): string
+    {
+        return $this->version_number > 1
+            ? "Version {$this->version_number} of \"{$this->document_name}\""
+            : "\"{$this->document_name}\"";
     }
 
     public function isApproved(): bool

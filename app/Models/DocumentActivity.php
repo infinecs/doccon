@@ -49,7 +49,7 @@ class DocumentActivity extends Model
             self::ACTION_DELETED => 'Deleted',
             self::ACTION_RESTORED => 'Restored',
             self::ACTION_VERSIONED => 'New version uploaded',
-            self::ACTION_VERSION_RESTORED => 'Reverted to an older version',
+            self::ACTION_VERSION_RESTORED => 'Older version brought back',
             self::ACTION_RESUBMITTED => 'Resubmitted for review',
             default => ucfirst($this->action),
         };

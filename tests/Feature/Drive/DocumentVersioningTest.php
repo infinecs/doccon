@@ -5,6 +5,7 @@ namespace Tests\Feature\Drive;
 use App\Livewire\Drive\Index as DriveIndex;
 use App\Models\Document;
 use App\Models\DocumentActivity;
+use App\Models\DocumentVersion;
 use App\Models\Folder;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -52,18 +53,16 @@ class DocumentVersioningTest extends TestCase
         $this->assertSame(1, Document::count());
 
         $document->refresh();
-        $this->assertSame(2, $document->current_version);
-        $this->assertSame(Document::STATUS_PENDING, $document->status);
-        $this->assertNotSame($originalPath, $document->path);
+        $this->assertSame(1, $document->current_version);
+        $this->assertSame(Document::STATUS_APPROVED, $document->status);
+        $this->assertSame($originalPath, $document->path);
 
-        $this->assertDatabaseHas('document_versions', [
-            'document_id' => $document->id,
-            'version_number' => 1,
-            'path' => $originalPath,
-        ]);
+        $version = $document->versions()->sole();
+        $this->assertSame(2, $version->version_number);
+        $this->assertSame(DocumentVersion::STATUS_PENDING, $version->status);
+        $this->assertNotSame($originalPath, $version->path);
 
-        Storage::disk('local')->assertExists($originalPath);
-        Storage::disk('local')->assertExists($document->path);
+        Storage::disk('local')->assertExists([$originalPath, $version->path]);
 
         $this->assertDatabaseHas('document_activities', [
             'document_id' => $document->id,
@@ -153,7 +152,7 @@ class DocumentVersioningTest extends TestCase
         $this->assertDatabaseMissing('document_versions', ['document_id' => $document->id]);
     }
 
-    public function test_add_new_version_makes_the_chosen_file_the_latest_and_keeps_the_documents_name(): void
+    public function test_add_new_version_submits_the_chosen_file_whatever_its_called_and_keeps_the_documents_name(): void
     {
         $owner = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['original_name' => 'Procedure.pdf', 'path' => 'documents/v1.pdf', 'status' => Document::STATUS_APPROVED]);
@@ -164,6 +163,7 @@ class DocumentVersioningTest extends TestCase
             ->assertSee('Add new version')
             ->call('openNewVersion', $document->id)
             ->assertSee('becomes version 2')
+            ->assertSee('Everyone keeps using version 1 until the new one is approved')
             ->set('newVersionFile', UploadedFile::fake()->create('procedure final rev 01.PDF', 200, 'application/pdf'))
             ->call('saveNewVersion')
             ->assertHasNoErrors()
@@ -172,11 +172,9 @@ class DocumentVersioningTest extends TestCase
         $document->refresh();
         $this->assertSame(1, Document::count());
         $this->assertSame('Procedure.pdf', $document->original_name);
-        $this->assertSame(2, $document->current_version);
-        $this->assertSame(Document::STATUS_PENDING, $document->status);
-        $this->assertNotSame('documents/v1.pdf', $document->path);
-        $this->assertDatabaseHas('document_versions', ['document_id' => $document->id, 'version_number' => 1, 'path' => 'documents/v1.pdf']);
-        Storage::disk('local')->assertExists(['documents/v1.pdf', $document->path]);
+        $this->assertSame('documents/v1.pdf', $document->path);
+        $this->assertSame(2, $document->pendingVersion->version_number);
+        Storage::disk('local')->assertExists(['documents/v1.pdf', $document->pendingVersion->path]);
     }
 
     public function test_a_super_admins_new_version_is_approved_straight_away(): void
@@ -220,12 +218,12 @@ class DocumentVersioningTest extends TestCase
         $folder = Folder::factory()->create();
         $document = Document::factory()->for($owner)->create(['folder_id' => $folder->id, 'original_name' => 'Procedure.pdf', 'status' => Document::STATUS_APPROVED]);
 
-        Livewire::actingAs(User::factory()->create())
+        $drive = Livewire::actingAs(User::factory()->create())
             ->test(DriveIndex::class, ['folderId' => $folder->id])
-            ->assertSee('Procedure.pdf')
-            ->assertDontSee('Add new version')
-            ->call('openNewVersion', $document->id)
-            ->assertForbidden();
+            ->assertSee('Procedure.pdf');
+
+        $this->assertNotContains('addVersion', $drive->get('menuItems')["document-{$document->id}"]['can']);
+        $drive->call('openNewVersion', $document->id)->assertForbidden();
 
         Livewire::actingAs(User::factory()->admin()->create())
             ->test(DriveIndex::class, ['folderId' => $folder->id])

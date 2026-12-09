@@ -20,6 +20,12 @@ class FolderPermission extends Model
         'access',
     ];
 
+    protected static function booted(): void
+    {
+        static::saved(fn () => Folder::forgetAccessAnswers());
+        static::deleted(fn () => Folder::forgetAccessAnswers());
+    }
+
     public function folder(): BelongsTo
     {
         return $this->belongsTo(Folder::class);
