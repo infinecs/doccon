@@ -43,24 +43,6 @@ class Users extends Component
     #[Url(as: 'status', except: '')]
     public string $statusFilter = '';
 
-    public bool $showFormModal = false;
-
-    public ?int $editingId = null;
-
-    public string $name = '';
-
-    public string $email = '';
-
-    public string $password = '';
-
-    public string $role = User::ROLE_USER;
-
-    public string $jobTitle = '';
-
-    public string $department = '';
-
-    public string $phone = '';
-
     /** @var array<int, int> */
     public array $selected = [];
 
@@ -145,13 +127,17 @@ class Users extends Component
         }
     }
 
+    /** The search and filters in use, for links that come back to this list. */
+    #[Computed]
+    public function listFilters(): array
+    {
+        return array_filter(['q' => $this->search, 'role' => $this->roleFilter, 'status' => $this->statusFilter]);
+    }
+
     #[Computed]
     public function assignableRoles()
     {
-        $policy = app(UserPolicy::class);
-        $actor = Auth::user();
-
-        return collect(User::ROLES)->filter(fn ($role) => $policy->assignRole($actor, $role))->values();
+        return app(UserPolicy::class)->assignableRoles(Auth::user());
     }
 
     /**
@@ -162,86 +148,6 @@ class Users extends Component
     public function selectableIds(): array
     {
         return $this->users->filter(fn (User $user) => Gate::allows('suspend', $user))->pluck('id')->all();
-    }
-
-    public function openCreate(): void
-    {
-        Gate::authorize('create', User::class);
-
-        $this->reset('editingId', 'name', 'email', 'password', 'jobTitle', 'department', 'phone');
-        $this->role = User::ROLE_USER;
-        $this->resetValidation();
-        $this->showFormModal = true;
-    }
-
-    public function openEdit(int $id): void
-    {
-        $target = User::findOrFail($id);
-
-        Gate::authorize('update', $target);
-
-        $this->editingId = $target->id;
-        $this->name = $target->name;
-        $this->email = $target->email;
-        $this->password = '';
-        $this->role = $target->role;
-        $this->jobTitle = (string) $target->job_title;
-        $this->department = (string) $target->department;
-        $this->phone = (string) $target->phone;
-        $this->resetValidation();
-        $this->showFormModal = true;
-    }
-
-    public function save(): void
-    {
-        $target = $this->editingId ? User::findOrFail($this->editingId) : null;
-
-        Gate::authorize($target ? 'update' : 'create', $target ?? User::class);
-
-        $data = $this->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($target?->id)],
-            'password' => [$target ? 'nullable' : 'required', 'string', 'min:8'],
-            'role' => ['required', Rule::in(User::ROLES)],
-            'jobTitle' => ['nullable', 'string', 'max:255'],
-            'department' => ['nullable', 'string', 'max:255'],
-            'phone' => ['nullable', 'string', 'max:50'],
-        ]);
-
-        if (! app(UserPolicy::class)->assignRole(Auth::user(), $data['role'])) {
-            $this->addError('role', 'You are not allowed to assign this role.');
-
-            return;
-        }
-
-        $details = [
-            'name' => $data['name'],
-            'email' => $data['email'],
-            'role' => $data['role'],
-            'job_title' => $data['jobTitle'] ?: null,
-            'department' => $data['department'] ?: null,
-            'phone' => $data['phone'] ?: null,
-        ];
-
-        if ($target) {
-            $target->fill($details);
-
-            if (filled($data['password'])) {
-                $target->password = Hash::make($data['password']);
-            }
-
-            $target->save();
-        } else {
-            $user = User::create($details + ['password' => Hash::make($data['password'])]);
-            $user->forceFill([
-                'email_verified_at' => now(),
-                // They chose nothing yet: an administrator set this password.
-                'must_change_password' => true,
-            ])->save();
-        }
-
-        $this->showFormModal = false;
-        unset($this->users, $this->totalUsers, $this->viewingUser);
     }
 
     public function delete(int $id): void

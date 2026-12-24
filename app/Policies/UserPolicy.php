@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\User;
+use Illuminate\Support\Collection;
 
 class UserPolicy
 {
@@ -71,5 +72,15 @@ class UserPolicy
         }
 
         return $user->isAdmin();
+    }
+
+    /**
+     * The roles the user can give to others.
+     *
+     * @return Collection<int, string>
+     */
+    public function assignableRoles(User $user): Collection
+    {
+        return collect(User::ROLES)->filter(fn (string $role) => $this->assignRole($user, $role))->values();
     }
 }

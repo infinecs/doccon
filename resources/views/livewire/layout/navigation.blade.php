@@ -112,7 +112,7 @@ new class extends Component
         <div class="space-y-1">
             <p class="px-3 text-xs font-semibold uppercase tracking-wide" :class="[sidebarCollapsed && 'sm:hidden', darkMode ? 'text-zinc-500' : 'text-gray-400']">Menu</p>
             @foreach ($links as $link)
-                @php $active = request()->routeIs($link['route']); @endphp
+                @php $active = request()->routeIs($link['route'], $link['route'].'.*'); @endphp
                 <a
                     href="{{ route($link['route']) }}"
                     wire:navigate
@@ -135,7 +135,7 @@ new class extends Component
             <div class="space-y-1 border-t pt-4" :class="darkMode ? 'border-white/10' : 'border-gray-200'">
                 <p class="px-3 text-xs font-semibold uppercase tracking-wide" :class="[sidebarCollapsed && 'sm:hidden', darkMode ? 'text-zinc-500' : 'text-gray-400']">Admin</p>
                 @foreach ($adminLinks as $link)
-                    @php $active = request()->routeIs($link['route']); @endphp
+                    @php $active = request()->routeIs($link['route'], $link['route'].'.*'); @endphp
                     <a
                         href="{{ route($link['route']) }}"
                         wire:navigate

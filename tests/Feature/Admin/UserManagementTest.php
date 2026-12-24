@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Livewire\Admin\UserForm;
 use App\Livewire\Admin\Users;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -32,8 +33,7 @@ class UserManagementTest extends TestCase
         $admin = User::factory()->admin()->create();
 
         Livewire::actingAs($admin)
-            ->test(Users::class)
-            ->call('openCreate')
+            ->test(UserForm::class)
             ->set('name', 'New Person')
             ->set('email', 'new.person@example.com')
             ->set('password', 'password123')
@@ -52,8 +52,7 @@ class UserManagementTest extends TestCase
         $admin = User::factory()->admin()->create();
 
         Livewire::actingAs($admin)
-            ->test(Users::class)
-            ->call('openCreate')
+            ->test(UserForm::class)
             ->set('name', 'Wannabe Super')
             ->set('email', 'wannabe@example.com')
             ->set('password', 'password123')
@@ -70,8 +69,7 @@ class UserManagementTest extends TestCase
         $target = User::factory()->create();
 
         Livewire::actingAs($superadmin)
-            ->test(Users::class)
-            ->call('openEdit', $target->id)
+            ->test(UserForm::class, ['user' => $target])
             ->set('role', 'superadmin')
             ->call('save')
             ->assertHasNoErrors();
@@ -85,9 +83,38 @@ class UserManagementTest extends TestCase
         $superadmin = User::factory()->superadmin()->create();
 
         Livewire::actingAs($admin)
-            ->test(Users::class)
-            ->call('openEdit', $superadmin->id)
+            ->test(UserForm::class, ['user' => $superadmin])
             ->assertForbidden();
+    }
+
+    public function test_the_user_form_has_its_own_pages_and_returns_to_the_same_list(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $target = User::factory()->create(['name' => 'Old Name']);
+
+        $this->actingAs($admin)->get(route('admin.users', ['q' => 'Old']))
+            ->assertSee(route('admin.users.create', ['q' => 'Old']))
+            ->assertSee(route('admin.users.edit', ['user' => $target, 'q' => 'Old']));
+        $this->get(route('admin.users.create'))->assertOk()->assertSee('New user');
+        $this->get(route('admin.users.edit', $target))->assertOk()->assertSee('Edit user');
+
+        Livewire::withQueryParams(['q' => 'Old'])
+            ->test(UserForm::class, ['user' => $target])
+            ->assertSet('name', 'Old Name')
+            ->set('name', 'New Name')
+            ->call('save')
+            ->assertRedirect(route('admin.users', ['q' => 'Old']));
+
+        $this->assertSame('New Name', $target->refresh()->name);
+        $this->get(route('admin.users'))->assertSee('New Name was updated.');
+    }
+
+    public function test_only_admins_can_open_the_user_form(): void
+    {
+        $this->actingAs(User::factory()->approver()->create());
+
+        $this->get(route('admin.users.create'))->assertForbidden();
+        $this->get(route('admin.users.edit', User::factory()->create()))->assertForbidden();
     }
 
     public function test_an_admin_can_delete_another_admin_but_not_a_superadmin(): void

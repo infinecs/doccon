@@ -26,13 +26,17 @@
                         <svg class="size-4 text-gray-400" viewBox="0 0 20 20" fill="currentColor"><path d="M9.25 13.25a.75.75 0 001.5 0V4.636l2.955 3.129a.75.75 0 001.09-1.03l-4.25-4.5a.75.75 0 00-1.09 0l-4.25 4.5a.75.75 0 101.09 1.03L9.25 4.636v8.614z" /><path d="M3.5 12.75a.75.75 0 00-1.5 0v2.5A2.75 2.75 0 004.75 18h10.5A2.75 2.75 0 0018 15.25v-2.5a.75.75 0 00-1.5 0v2.5c0 .69-.56 1.25-1.25 1.25H4.75c-.69 0-1.25-.56-1.25-1.25v-2.5z" /></svg>
                         Import
                     </button>
-                    <button type="button" wire:click="openCreate" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
+                    <a href="{{ route('admin.users.create', $this->listFilters) }}" wire:navigate class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
                         <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1Z" /></svg>
                         New User
-                    </button>
+                    </a>
                 @endcan
             </div>
         </div>
+
+        @if (session('status'))
+            <p class="mt-4 rounded-md bg-green-50 px-3 py-2 text-sm text-green-800 ring-1 ring-inset ring-green-200" role="status">{{ session('status') }}</p>
+        @endif
 
         {{-- Search and filters; the selection bar covers them while users are selected --}}
         <div class="relative mt-5 px-4 sm:px-0">
@@ -163,7 +167,7 @@
                             <td class="px-4 py-3 text-right">
                                 <div class="flex items-center justify-end gap-3">
                                     @can('update', $user)
-                                        <button type="button" wire:click="openEdit({{ $user->id }})" class="text-sm font-medium text-primary-700 hover:text-primary-900">Edit</button>
+                                        <a href="{{ route('admin.users.edit', ['user' => $user, ...$this->listFilters]) }}" wire:navigate class="text-sm font-medium text-primary-700 hover:text-primary-900">Edit</a>
                                     @endcan
                                     <button type="button" wire:click="viewUser({{ $user->id }})" class="text-sm font-medium text-gray-600 hover:text-gray-900">Details</button>
                                 </div>
@@ -286,7 +290,7 @@
                     </section>
 
                     <section class="flex flex-wrap gap-2">
-                        <button type="button" wire:click="openEdit({{ $viewing->id }})" class="{{ $secondaryButton }}">Edit details</button>
+                        <a href="{{ route('admin.users.edit', ['user' => $viewing, ...$this->listFilters]) }}" wire:navigate class="{{ $secondaryButton }}">Edit details</a>
                         <button type="button" wire:click="toggleSuspend({{ $viewing->id }})" class="{{ $secondaryButton }} {{ $viewing->isSuspended() ? 'text-green-700' : 'text-amber-700' }}">
                             {{ $viewing->isSuspended() ? 'Reactivate' : 'Suspend' }}
                         </button>
@@ -335,69 +339,6 @@
                 </section>
             </div>
         </aside>
-    @endif
-
-    {{-- Create/Edit Modal --}}
-    @if ($showFormModal)
-        <div class="fixed inset-0 z-[60] flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="$set('showFormModal', false)">
-            <div class="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
-                <h2 class="text-lg font-medium text-gray-900">{{ $editingId ? 'Edit user' : 'New user' }}</h2>
-
-                <form wire:submit="save" class="mt-4 space-y-4">
-                    <div class="grid gap-4 sm:grid-cols-2">
-                        <div>
-                            <x-input-label for="name" value="Name" />
-                            <x-text-input wire:model="name" id="name" class="mt-1 block w-full" autofocus />
-                            <x-input-error :messages="$errors->get('name')" class="mt-2" />
-                        </div>
-                        <div>
-                            <x-input-label for="email" value="Email" />
-                            <x-text-input wire:model="email" id="email" type="email" class="mt-1 block w-full" />
-                            <x-input-error :messages="$errors->get('email')" class="mt-2" />
-                        </div>
-                        <div>
-                            <x-input-label for="jobTitle" value="Job title (optional)" />
-                            <x-text-input wire:model="jobTitle" id="jobTitle" class="mt-1 block w-full" />
-                            <x-input-error :messages="$errors->get('jobTitle')" class="mt-2" />
-                        </div>
-                        <div>
-                            <x-input-label for="department" value="Department (optional)" />
-                            <x-text-input wire:model="department" id="department" class="mt-1 block w-full" />
-                            <x-input-error :messages="$errors->get('department')" class="mt-2" />
-                        </div>
-                        <div>
-                            <x-input-label for="phone" value="Phone (optional)" />
-                            <x-text-input wire:model="phone" id="phone" class="mt-1 block w-full" />
-                            <x-input-error :messages="$errors->get('phone')" class="mt-2" />
-                        </div>
-                        <div>
-                            <x-input-label for="role" value="Role" />
-                            <select wire:model="role" id="role" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
-                                @foreach ($this->assignableRoles as $roleOption)
-                                    <option value="{{ $roleOption }}">{{ App\Models\User::roleLabel($roleOption) }}</option>
-                                @endforeach
-                            </select>
-                            <x-input-error :messages="$errors->get('role')" class="mt-2" />
-                        </div>
-                    </div>
-
-                    <div>
-                        <x-input-label for="password" :value="$editingId ? 'New password (leave blank to keep current)' : 'Password'" />
-                        <x-text-input wire:model="password" id="password" type="password" class="mt-1 block w-full" autocomplete="new-password" />
-                        <x-input-error :messages="$errors->get('password')" class="mt-2" />
-                    </div>
-
-                    @unless ($editingId)
-                        <p class="text-xs text-gray-500">They'll be asked to choose their own password the first time they sign in, then offered Google Authenticator.</p>
-                    @endunless
-
-                    <div class="flex justify-end gap-3 pt-2">
-                        <button type="button" wire:click="$set('showFormModal', false)" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
-                        <x-primary-button>{{ $editingId ? 'Save' : 'Create' }}</x-primary-button>
-                    </div>
-                </form>
-            </div>
-        </div>
     @endif
 
     {{-- Import Modal --}}

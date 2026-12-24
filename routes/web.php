@@ -4,6 +4,7 @@ use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\ShareController;
 use App\Livewire\Admin\AuditLog;
 use App\Livewire\Admin\Dashboard;
+use App\Livewire\Admin\UserForm;
 use App\Livewire\Admin\Users;
 use App\Livewire\Drive\Approvals;
 use App\Livewire\Drive\DocumentList;
@@ -43,6 +44,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::get('admin/dashboard', Dashboard::class)->name('admin.dashboard');
     Route::get('admin/users', Users::class)->name('admin.users');
+    Route::get('admin/users/create', UserForm::class)->name('admin.users.create');
+    Route::get('admin/users/{user}/edit', UserForm::class)->name('admin.users.edit');
     Route::get('admin/audit-log', AuditLog::class)->name('admin.audit-log');
 });
 

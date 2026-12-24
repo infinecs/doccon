@@ -2,7 +2,7 @@
 
 namespace Tests\Feature\Auth;
 
-use App\Livewire\Admin\Users;
+use App\Livewire\Admin\UserForm;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
@@ -101,8 +101,7 @@ class TwoFactorPromptTest extends TestCase
     {
         $admin = User::factory()->admin()->create();
 
-        Livewire::actingAs($admin)->test(Users::class)
-            ->call('openCreate')
+        Livewire::actingAs($admin)->test(UserForm::class)
             ->set('name', 'New Person')
             ->set('email', 'new@example.com')
             ->set('password', 'password123')
