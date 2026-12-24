@@ -13,9 +13,13 @@ class TeamManagementTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_any_authenticated_user_can_create_a_team(): void
+    public function test_only_admins_can_create_a_team(): void
     {
-        $user = User::factory()->create();
+        foreach ([User::factory()->create(), User::factory()->approver()->create()] as $person) {
+            Livewire::actingAs($person)->test(TeamsIndex::class)->assertDontSee('New Team')->set('newTeamName', 'Mine')->call('createTeam')->assertForbidden();
+        }
+
+        $user = User::factory()->admin()->create();
 
         Livewire::actingAs($user)
             ->test(TeamsIndex::class)
@@ -29,9 +33,9 @@ class TeamManagementTest extends TestCase
         $this->assertTrue($team->members->contains($user));
     }
 
-    public function test_the_creator_can_add_and_remove_members(): void
+    public function test_an_admin_can_add_and_remove_members(): void
     {
-        $creator = User::factory()->create();
+        $creator = User::factory()->admin()->create();
         $person = User::factory()->create();
 
         $team = Team::factory()->for($creator, 'creator')->create();
@@ -53,17 +57,19 @@ class TeamManagementTest extends TestCase
         $this->assertFalse($team->members()->where('user_id', $person->id)->exists());
     }
 
-    public function test_a_non_creator_non_admin_cannot_manage_the_team(): void
+    public function test_nobody_but_an_admin_can_manage_a_team_not_even_its_owner(): void
     {
         $creator = User::factory()->create();
         $stranger = User::factory()->create();
 
         $team = Team::factory()->for($creator, 'creator')->create();
 
-        Livewire::actingAs($stranger)
-            ->test(TeamsIndex::class)
-            ->call('manage', $team->id)
-            ->assertForbidden();
+        foreach ([$stranger, $creator] as $person) {
+            Livewire::actingAs($person)
+                ->test(TeamsIndex::class)
+                ->call('manage', $team->id)
+                ->assertForbidden();
+        }
     }
 
     public function test_an_admin_can_manage_any_team(): void
@@ -92,9 +98,9 @@ class TeamManagementTest extends TestCase
         $this->assertNull($team->created_by);
     }
 
-    public function test_the_owner_can_rename_the_team_and_duplicate_names_are_rejected(): void
+    public function test_an_admin_can_rename_a_team_and_duplicate_names_are_rejected(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->admin()->create();
         $team = Team::factory()->for($owner, 'creator')->create(['name' => 'Original']);
         Team::factory()->create(['name' => 'Taken']);
 
@@ -120,9 +126,9 @@ class TeamManagementTest extends TestCase
         $this->assertSame('A new description', $team->description);
     }
 
-    public function test_ownership_can_be_transferred_to_another_member(): void
+    public function test_an_admin_can_transfer_ownership_to_another_member(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->admin()->create();
         $newOwner = User::factory()->create();
 
         $team = Team::factory()->for($owner, 'creator')->create();

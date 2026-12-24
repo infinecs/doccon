@@ -4,6 +4,7 @@ namespace Tests\Feature\Drive;
 
 use App\Livewire\Drive\Approvals;
 use App\Livewire\Drive\Index as DriveIndex;
+use App\Livewire\Layout\Notifications;
 use App\Models\Document;
 use App\Models\Folder;
 use App\Models\FolderPermission;
@@ -17,11 +18,12 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class NotificationsTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -35,12 +37,12 @@ class NotificationsTest extends TestCase
         Notification::fake();
 
         $uploader = User::factory()->create();
-        $manager = User::factory()->manager()->create();
-        $staff = User::factory()->staff()->create();
-        $file = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+        $manager = User::factory()->approver()->create();
+        $staff = User::factory()->create();
+        $file = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($uploader)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$file])
             ->call('uploadFiles')
             ->assertHasNoErrors();
@@ -55,12 +57,12 @@ class NotificationsTest extends TestCase
         Notification::fake();
 
         $owner = User::factory()->create();
-        $folderApprover = User::factory()->manager()->create();
-        $otherManager = User::factory()->manager()->create();
+        $folderApprover = User::factory()->approver()->create();
+        $otherManager = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
         FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $folderApprover->id, 'access' => 'approver']);
 
-        $file = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($owner)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -77,7 +79,7 @@ class NotificationsTest extends TestCase
         Notification::fake();
 
         $owner = User::factory()->create();
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_PENDING]);
 
         Livewire::actingAs($manager)
@@ -95,7 +97,7 @@ class NotificationsTest extends TestCase
         Notification::fake();
 
         $owner = User::factory()->create();
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_PENDING]);
 
         Livewire::actingAs($manager)
@@ -119,7 +121,7 @@ class NotificationsTest extends TestCase
         $folder = Folder::factory()->for($owner)->create();
 
         Livewire::actingAs($owner)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->call('openFolderSettings', $folder->id)
             ->set('newPermissionUserId', $grantee->id)
             ->set('newPermissionAccess', 'viewer')
@@ -137,11 +139,11 @@ class NotificationsTest extends TestCase
         $memberA = User::factory()->create();
         $memberB = User::factory()->create();
         $team = Team::factory()->create();
-        $team->members()->attach([$memberA->id, $memberB->id]);
-        $folder = Folder::factory()->for($owner)->create();
+        $team->members()->attach([$owner->id, $memberA->id, $memberB->id]);
+        $folder = Folder::factory()->for($owner)->create(['team_id' => $team->id]);
 
         Livewire::actingAs($owner)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->call('openFolderSettings', $folder->id)
             ->set('newPermissionTeamId', $team->id)
             ->set('newPermissionAccess', 'editor')
@@ -155,14 +157,14 @@ class NotificationsTest extends TestCase
     public function test_the_notification_bell_shows_unread_count_and_can_mark_all_read(): void
     {
         $user = User::factory()->create();
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->for($user)->create();
 
         $manager->notify(new DocumentPendingApproval($document));
         $manager->notify(new DocumentPendingApproval($document));
 
         Livewire::actingAs($manager)
-            ->test(\App\Livewire\Layout\Notifications::class)
+            ->test(Notifications::class)
             ->assertSet('unreadCount', 2)
             ->call('markAllAsRead')
             ->assertSet('unreadCount', 0);

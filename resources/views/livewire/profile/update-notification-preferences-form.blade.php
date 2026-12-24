@@ -15,6 +15,8 @@ new class extends Component
 
     public bool $notify_email_read_request = true;
 
+    public bool $notify_email_review_due = true;
+
     public function mount(): void
     {
         $user = Auth::user();
@@ -23,6 +25,7 @@ new class extends Component
         $this->notify_email_folder_access_granted = $user->notify_email_folder_access_granted;
         $this->notify_email_document_commented = $user->notify_email_document_commented;
         $this->notify_email_read_request = $user->notify_email_read_request;
+        $this->notify_email_review_due = $user->notify_email_review_due;
     }
 
     public function updateNotificationPreferences(): void
@@ -33,6 +36,7 @@ new class extends Component
             'notify_email_folder_access_granted' => $this->notify_email_folder_access_granted,
             'notify_email_document_commented' => $this->notify_email_document_commented,
             'notify_email_read_request' => $this->notify_email_read_request,
+            'notify_email_review_due' => $this->notify_email_review_due,
         ]);
 
         $this->dispatch('notification-preferences-updated');
@@ -83,6 +87,14 @@ new class extends Component
             <span>
                 <span class="block text-sm font-medium text-gray-900">I'm asked to read a document</span>
                 <span class="block text-sm text-gray-500">When you need to read a file and confirm it, including new versions and reminders.</span>
+            </span>
+        </label>
+
+        <label class="flex items-start gap-3">
+            <input type="checkbox" wire:model="notify_email_review_due" class="mt-0.5 rounded border-gray-300 text-primary-600 shadow-sm focus:ring-primary-500">
+            <span>
+                <span class="block text-sm font-medium text-gray-900">A document is due for review</span>
+                <span class="block text-sm text-gray-500">When a document you own or approve has to be reviewed within 30 days, or is overdue.</span>
             </span>
         </label>
 

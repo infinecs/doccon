@@ -57,7 +57,7 @@
     <div class="menu-tiles">
         <x-drive.menu-tile icon="open" x-show="! isFile()" @click="menuAction('openFolder', menu.item.id)">Open</x-drive.menu-tile>
         <x-drive.menu-tile icon="preview" x-show="menu.item.previewable" @click="menuAction('openPreview', menu.item.id)">Preview</x-drive.menu-tile>
-        <x-drive.menu-tile icon="download" @click="downloadMenuItem()">Download</x-drive.menu-tile>
+        <x-drive.menu-tile icon="download" x-show="can('download')" @click="downloadMenuItem()">Download</x-drive.menu-tile>
         <button type="button" role="menuitem" class="menu-tile" :class="menu.copied && 'menu-tile-done'" @click="can('share') ? $wire.copyShareLink(menu.item.key) : linkCopied(menu.item.url)">
             <x-drive.menu-icon name="link" x-show="! menu.copied" />
             <x-drive.menu-icon name="check" x-show="menu.copied" />
@@ -69,6 +69,7 @@
     <div class="menu-group" x-show="isFile()">
         <x-drive.menu-item icon="upload" x-show="can('addVersion')" @click="menuAction('openNewVersion', menu.item.id)">Add new version</x-drive.menu-item>
         <x-drive.menu-item icon="history" @click="menuAction('openVersionHistory', menu.item.id)">Version history</x-drive.menu-item>
+        <x-drive.menu-item icon="check" x-show="can('completeReview')" @click="menuAction('openCompleteReview', menu.item.id)">Mark as reviewed</x-drive.menu-item>
         <x-drive.menu-item icon="resubmit" x-show="can('resubmit')" @click="menuAction('resubmitForReview', menu.item.id)">Resubmit for review</x-drive.menu-item>
     </div>
 
@@ -77,7 +78,7 @@
             Comments
             <x-slot:badge><span class="menu-badge" x-show="menu.item.comments > 0" x-text="menu.item.comments"></span></x-slot:badge>
         </x-drive.menu-item>
-        <x-drive.menu-item icon="tag" @click="menuAction('openTagEditor', menu.item.id)">Edit tags</x-drive.menu-item>
+        <x-drive.menu-item icon="tag" x-show="can('tag')" @click="menuAction('openTagEditor', menu.item.id)">Edit tags</x-drive.menu-item>
         <x-drive.menu-item icon="receipts" x-show="can('organize')" @click="menuAction('openAccessHistory', menu.item.id)">Read receipts</x-drive.menu-item>
         <x-drive.menu-item icon="readers" x-show="can('requestReading')" @click="menuAction('openReaders', menu.item.id)">Ask people to read</x-drive.menu-item>
         <x-drive.menu-item icon="readers" x-show="menu.item.to_read" @click="menuAction('openToRead')">Confirm I've read this</x-drive.menu-item>
@@ -85,6 +86,7 @@
 
     <div class="menu-group" x-show="! isFile()">
         <x-drive.menu-item icon="details" @click="menuAction('openFolderDetails', menu.item.id)">Folder details</x-drive.menu-item>
+        <x-drive.menu-item icon="calendar" x-show="can('setReviewPeriod')" @click="menuAction('openReviewPeriod', menu.item.id)">Review dates</x-drive.menu-item>
         <x-drive.menu-item icon="access" x-show="can('manage')" @click="menuAction('openFolderSettings', menu.item.id)">Manage access</x-drive.menu-item>
     </div>
 
@@ -94,9 +96,10 @@
     </div>
 
     <div class="menu-group">
+        <x-drive.menu-item icon="details" x-show="can('editDetails')" @click="menuAction('openDocumentDetails', menu.item.id)">Code and title</x-drive.menu-item>
         <x-drive.menu-item icon="rename" x-show="can('organize')" @click="menuAction('startRename', menu.item.key)">Rename</x-drive.menu-item>
         <x-drive.menu-item icon="move" x-show="can('organize')" @click="menuAction('openMoveModal', menu.item.key)">Move to&hellip;</x-drive.menu-item>
-        <x-drive.menu-item icon="copy" @click="menuAction('openCopyModal', menu.item.key)">Copy to&hellip;</x-drive.menu-item>
+        <x-drive.menu-item icon="copy" x-show="can('download')" @click="menuAction('openCopyModal', menu.item.key)">Copy to&hellip;</x-drive.menu-item>
         <x-drive.menu-item icon="duplicate" x-show="can('duplicate')" @click="menuAction(isFile() ? 'duplicateDocument' : 'duplicateFolder', menu.item.id)">Duplicate</x-drive.menu-item>
     </div>
 
@@ -124,10 +127,12 @@
         </div>
     </div>
 
-    <div class="menu-group" x-show="can('delete')">
+    <div class="menu-group" x-show="can('delete') || can('makeObsolete')">
+        <x-drive.menu-item icon="archive" x-show="can('makeObsolete')" @click="menuAction('openMakeObsolete', menu.item.id)">Make obsolete</x-drive.menu-item>
         <x-drive.menu-item
             icon="trash"
             danger
+            x-show="can('delete')"
             @click="menu.open = false; $dispatch('confirm-modal', {
                 title: isFile() ? 'Delete file?' : 'Delete folder?',
                 message: isFile() ? 'Move this file to Trash? You can restore it later.' : 'Move this empty folder to Trash? You can restore it later.',

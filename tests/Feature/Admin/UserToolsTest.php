@@ -20,8 +20,8 @@ class UserToolsTest extends TestCase
     public function test_users_can_be_searched_and_filtered(): void
     {
         $admin = User::factory()->admin()->create(['name' => 'Admin Person', 'last_login_at' => now()]);
-        User::factory()->create(['name' => 'Siti Quality', 'department' => 'Quality', 'role' => 'staff', 'last_login_at' => now()]);
-        User::factory()->create(['name' => 'Ali Finance', 'department' => 'Finance', 'role' => 'manager', 'last_login_at' => now()]);
+        User::factory()->create(['name' => 'Siti Quality', 'department' => 'Quality', 'role' => 'user', 'last_login_at' => now()]);
+        User::factory()->create(['name' => 'Ali Finance', 'department' => 'Finance', 'role' => 'approver', 'last_login_at' => now()]);
         User::factory()->create(['name' => 'New Starter', 'last_login_at' => null]);
         User::factory()->create(['name' => 'Gone Away', 'suspended_at' => now(), 'last_login_at' => now()]);
 
@@ -31,7 +31,7 @@ class UserToolsTest extends TestCase
         $this->assertCount(5, $component->instance()->users);
 
         $this->assertSame(['Siti Quality'], $names($component->set('search', 'quality')));
-        $this->assertSame(['Ali Finance'], $names($component->set('search', '')->set('roleFilter', 'manager')));
+        $this->assertSame(['Ali Finance'], $names($component->set('search', '')->set('roleFilter', 'approver')));
         $this->assertSame(['Gone Away'], $names($component->set('roleFilter', '')->set('statusFilter', 'suspended')));
         $this->assertSame(['New Starter'], $names($component->set('statusFilter', 'never')));
 
@@ -155,7 +155,7 @@ class UserToolsTest extends TestCase
         User::factory()->create(['email' => 'taken@example.com']);
 
         $csv = "Name,Email,Role,Department,Job title\n"
-            ."Nur Aisyah,aisyah@example.com,Staff,Quality,QA Executive\n"
+            ."Nur Aisyah,aisyah@example.com,Approver,Quality,QA Executive\n"
             ."Taken,TAKEN@example.com,user,,\n"
             ."Boss,boss@example.com,superadmin,,\n"
             ."No Email,,user,,\n"
@@ -175,7 +175,7 @@ class UserToolsTest extends TestCase
         $this->assertCount(2, $result['passwords']);
 
         $aisyah = User::where('email', 'aisyah@example.com')->sole();
-        $this->assertSame(['staff', 'Quality', 'QA Executive'], [$aisyah->role, $aisyah->department, $aisyah->job_title]);
+        $this->assertSame(['approver', 'Quality', 'QA Executive'], [$aisyah->role, $aisyah->department, $aisyah->job_title]);
         $this->assertTrue($aisyah->must_change_password);
         $this->assertTrue(Hash::check($result['passwords'][0]['password'], $aisyah->password));
         $this->assertSame('user', User::where('email', 'plain@example.com')->value('role'));

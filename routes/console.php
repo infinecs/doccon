@@ -14,3 +14,5 @@ Schedule::command('app:purge-trash')->daily();
 Schedule::command('app:index-document-content')->everyFifteenMinutes()->withoutOverlapping(30);
 
 Schedule::command('app:remind-approvers')->dailyAt('08:00');
+
+Schedule::command('app:remind-reviews')->dailyAt('08:00');

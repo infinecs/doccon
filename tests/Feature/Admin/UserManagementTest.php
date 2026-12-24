@@ -6,6 +6,7 @@ use App\Livewire\Admin\Users;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Livewire\Volt\Volt;
 use Tests\TestCase;
 
 class UserManagementTest extends TestCase
@@ -21,7 +22,7 @@ class UserManagementTest extends TestCase
 
     public function test_a_manager_is_forbidden_from_the_users_page(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
 
         Livewire::actingAs($manager)->test(Users::class)->assertForbidden();
     }
@@ -36,13 +37,13 @@ class UserManagementTest extends TestCase
             ->set('name', 'New Person')
             ->set('email', 'new.person@example.com')
             ->set('password', 'password123')
-            ->set('role', 'staff')
+            ->set('role', 'approver')
             ->call('save')
             ->assertHasNoErrors();
 
         $this->assertDatabaseHas('users', [
             'email' => 'new.person@example.com',
-            'role' => 'staff',
+            'role' => 'approver',
         ]);
     }
 
@@ -66,7 +67,7 @@ class UserManagementTest extends TestCase
     public function test_a_superadmin_can_grant_the_superadmin_role(): void
     {
         $superadmin = User::factory()->superadmin()->create();
-        $target = User::factory()->staff()->create();
+        $target = User::factory()->create();
 
         Livewire::actingAs($superadmin)
             ->test(Users::class)
@@ -170,7 +171,7 @@ class UserManagementTest extends TestCase
         $user = User::factory()->create();
         $user->forceFill(['suspended_at' => now()])->save();
 
-        \Livewire\Volt\Volt::test('pages.auth.login')
+        Volt::test('pages.auth.login')
             ->set('form.email', $user->email)
             ->set('form.password', 'password')
             ->call('login')

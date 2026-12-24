@@ -8,11 +8,12 @@ use App\Models\Folder;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class RenameTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_the_owner_can_rename_a_document(): void
     {

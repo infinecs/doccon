@@ -6,7 +6,7 @@
             view: localStorage.getItem('drive-view') || 'list',
             dragging: false,
             dragCounter: 0,
-            canContribute: @js(! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user())),
+            canContribute: @js($this->canUploadHere),
             {{-- Selection lives in the browser so it responds instantly; Livewire sends it along with the next action. --}}
             isSelected(key) {
                 return $wire.selected.includes(key);
@@ -46,7 +46,7 @@
                 const item = this.findItem(key);
                 if (item.type === 'folder') {
                     $wire.openFolder(item.id);
-                } else if (item.previewable) {
+                } else if (item.previewable || ! item.can.includes('download')) {
                     $wire.openPreview(item.id);
                 } else {
                     window.location.href = item.url;
@@ -253,12 +253,14 @@
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 5.75A.75.75 0 013.75 5h12.5a.75.75 0 010 1.5H3.75A.75.75 0 013 5.75zM3 10a.75.75 0 01.75-.75h12.5a.75.75 0 010 1.5H3.75A.75.75 0 013 10zm0 4.25a.75.75 0 01.75-.75h12.5a.75.75 0 010 1.5H3.75a.75.75 0 01-.75-.75z" clip-rule="evenodd" /></svg>
                 </button>
             </div>
-            @if (! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user()))
+            @if ($this->canCreateFolderHere)
                 <button type="button" @click="openNewFolder()" class="inline-flex items-center gap-1.5 rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-gray-300 hover:bg-gray-50">
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1Z" /></svg>
                     New Folder
                 </button>
-                <button type="button" @click="openUpload()" title="Max file size: 50MB" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
+            @endif
+            @if ($this->canUploadHere)
+                <button type="button" @click="openUpload()" title="PDF only, up to 50MB" class="inline-flex items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 3a.75.75 0 0 1 .75.75v8.69l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 0 1 1.06-1.06l2.72 2.72V3.75A.75.75 0 0 1 10 3ZM4 15a.75.75 0 0 1 .75.75v1.5c0 .414.336.75.75.75h9a.75.75 0 0 0 .75-.75v-1.5a.75.75 0 0 1 1.5 0v1.5A2.25 2.25 0 0 1 14.5 19.5h-9A2.25 2.25 0 0 1 3.25 17.25v-1.5A.75.75 0 0 1 4 15Z" clip-rule="evenodd" /></svg>
                     Upload
                 </button>
@@ -270,6 +272,24 @@
         <p class="mt-3 text-sm text-red-600">{{ $message }}</p>
     @enderror
 
+    {{-- For files dropped on the page. The upload window shows its own. --}}
+    @if (! $showUploadModal && $errors->has('uploads.*'))
+        <ul class="mt-3 space-y-1 text-sm text-red-600">
+            @foreach ($errors->get('uploads.*') as $messages)
+                <li>{{ $messages[0] }}</li>
+            @endforeach
+        </ul>
+    @endif
+
+    @if ($folderId === null && $this->foldersWithoutTeamCount > 0)
+        <div class="mt-4 flex items-center justify-between gap-3 rounded-md bg-amber-50 px-4 py-2.5 ring-1 ring-inset ring-amber-200">
+            <p class="text-sm text-amber-800">
+                {{ $this->foldersWithoutTeamCount === 1 ? '1 folder has no team' : $this->foldersWithoutTeamCount.' folders have no team' }}, so only admins can add or approve files there.
+            </p>
+            <a href="{{ route('admin.dashboard') }}#no-team" class="shrink-0 text-sm font-medium text-amber-900 underline hover:text-amber-950">Choose teams</a>
+        </div>
+    @endif
+
     @if ($this->documentsToRead->isNotEmpty())
         <div class="mt-4 flex items-center justify-between gap-3 rounded-md bg-amber-50 px-4 py-2.5 ring-1 ring-inset ring-amber-200">
             <p class="text-sm text-amber-800">
@@ -279,18 +299,18 @@
         </div>
     @endif
 
-    @if (count($duplicateWarnings) > 0)
+    @if (count($uploadWarnings) > 0)
         <div class="mt-3 rounded-md bg-amber-50 p-3 ring-1 ring-inset ring-amber-200">
             <div class="flex items-start justify-between gap-3">
                 <div class="flex items-start gap-2">
                     <svg class="mt-0.5 size-4 shrink-0 text-amber-500" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495ZM10 6a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 6Zm0 8a1 1 0 100-2 1 1 0 000 2Z" clip-rule="evenodd" /></svg>
                     <ul class="space-y-1 text-sm text-amber-800">
-                        @foreach ($duplicateWarnings as $warning)
+                        @foreach ($uploadWarnings as $warning)
                             <li>{{ $warning }}</li>
                         @endforeach
                     </ul>
                 </div>
-                <button type="button" wire:click="dismissDuplicateWarnings" class="shrink-0 text-amber-500 hover:text-amber-700">
+                <button type="button" wire:click="dismissUploadWarnings" class="shrink-0 text-amber-500 hover:text-amber-700">
                     <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
                 </button>
             </div>
@@ -381,8 +401,10 @@
             @else
                 <svg class="size-12 text-gray-300" viewBox="0 0 24 24" fill="currentColor"><path d="M3 6a2 2 0 0 1 2-2h4.586a1 1 0 0 1 .707.293L11.707 6H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>
                 <p class="mt-3 text-sm font-medium text-gray-900">This folder is empty</p>
-                @if (! $this->currentFolder || $this->currentFolder->userCanEdit(auth()->user()))
+                @if ($this->canUploadHere)
                     <p class="text-sm text-gray-500">Upload a file, or drag and drop files here.</p>
+                @elseif ($this->canCreateFolderHere)
+                    <p class="text-sm text-gray-500">Create a folder for your team, then upload files into it.</p>
                 @else
                     <p class="text-sm text-gray-500">You have view-only access to this folder.</p>
                 @endif
@@ -528,7 +550,13 @@
                                 <td class="px-4 py-3">
                                     <x-drive.menu-button :key="$item['key']" />
                                 </td>
-                                <td class="px-4 py-3 text-sm text-gray-400">&mdash;</td>
+                                <td class="px-4 py-3 text-sm text-gray-400">
+                                    @if ($folder->parent_id === null && $folder->team_id === null && auth()->user()->isAdmin())
+                                        <span class="inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-inset ring-amber-200">No team</span>
+                                    @else
+                                        &mdash;
+                                    @endif
+                                </td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $folder->user->name }}</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $folder->created_at->format('M j, Y g:i A') }}">{{ $folder->created_at->diffForHumans() }}</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $folder->children_count }} folders &middot; {{ $folder->documents_count }} files</td>
@@ -538,11 +566,14 @@
                                         <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                                         <x-drive.item-name :item="$item" :previewable="$document->isPreviewable()" />
                                     </x-drive.item>
+                                    @if ($document->code || $document->title)
+                                        <p class="mt-0.5 pl-7 text-xs text-gray-500">{{ collect([$document->code, $document->title])->filter()->join(' · ') }}</p>
+                                    @endif
                                     @if ($document->isRejected() && $document->rejection_reason && $document->user_id === auth()->id())
                                         <p class="mt-0.5 pl-7 text-xs text-red-600">Rejected: {{ $document->rejection_reason }}</p>
                                     @endif
                                     @if ($document->newerVersion()?->isRejected() && $document->user_id === auth()->id())
-                                        <p class="mt-0.5 pl-7 text-xs text-red-600">Version {{ $document->newerVersion()->version_number }} rejected: {{ $document->newerVersion()->rejection_reason }}</p>
+                                        <p class="mt-0.5 pl-7 text-xs text-red-600">Version {{ $document->newerVersion()->version_label }} rejected: {{ $document->newerVersion()->rejection_reason }}</p>
                                     @endif
                                     @if ($item['location'])
                                         <p class="mt-0.5 pl-7 text-xs text-gray-400">In {{ $item['location'] }}</p>
@@ -583,6 +614,19 @@
                 <x-input-label for="newFolderName" value="Folder name" />
                 <x-text-input wire:model="newFolderName" id="newFolderName" class="mt-1 block w-full" autocomplete="off" />
                 <div x-show="newFolderSent"><x-input-error :messages="$errors->get('newFolderName')" class="mt-2" /></div>
+
+                @if (! $this->currentFolder && (auth()->user()->isAdmin() || $this->folderTeams->count() > 1))
+                    <x-input-label for="newFolderTeamId" value="Team" class="mt-4" />
+                    <select wire:model="newFolderTeamId" id="newFolderTeamId" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                        <option value="">{{ auth()->user()->isAdmin() ? 'No team (only admins can add files)' : 'Choose a team…' }}</option>
+                        @foreach ($this->folderTeams as $team)
+                            <option value="{{ $team->id }}">{{ $team->name }}</option>
+                        @endforeach
+                    </select>
+                    <div x-show="newFolderSent"><x-input-error :messages="$errors->get('newFolderTeamId')" class="mt-2" /></div>
+                @elseif (! $this->currentFolder && $this->folderTeams->isNotEmpty())
+                    <p class="mt-2 text-sm text-gray-500">For the {{ $this->folderTeams->first()->name }} team.</p>
+                @endif
 
                 <div class="mt-6 flex justify-end gap-3">
                     <button type="button" @click="$wire.showNewFolderModal = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
@@ -647,14 +691,15 @@
     {{-- Upload Modal --}}
     <div x-show="$wire.showUploadModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" @click.self="$wire.showUploadModal = false" @keydown.escape="$wire.showUploadModal = false">
         <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-            <h2 class="text-lg font-medium text-gray-900">Upload files</h2>
-            <p class="mt-1 text-sm text-gray-500">Uploaded files require approval before others can access them. Max 50MB per file.</p>
+            <h2 class="text-lg font-medium text-gray-900">Upload PDF files</h2>
+            <p class="mt-1 text-sm text-gray-500">Only PDFs can be uploaded, up to 50MB each. Others can open them once they're approved.</p>
 
             <form wire:submit="uploadFiles" @submit="uploadSent = true" class="mt-4">
                 <input
                     type="file"
                     x-ref="uploadInput"
                     wire:model="uploads"
+                    accept=".pdf,application/pdf"
                     multiple
                     x-on:livewire-upload-start="uploadError = false"
                     x-on:livewire-upload-error="uploadError = true"
@@ -676,6 +721,20 @@
                     </ul>
                 @endif
 
+                @if ($this->uploadReplacements->isNotEmpty())
+                    <div class="mt-4 rounded-md bg-gray-50 p-4 ring-1 ring-inset ring-gray-200">
+                        <p class="text-sm font-medium text-gray-900">Already in this folder, so a new version will be added:</p>
+                        <ul class="mt-1 space-y-1 text-sm text-gray-600">
+                            @foreach ($this->uploadReplacements as $replaced)
+                                <li class="break-words">{{ $replaced->original_name }} (V{{ $replaced->version_label }} becomes V{{ $replaced->nextVersionLabel('minor') }} if minor, V{{ $replaced->nextVersionLabel('major') }} if major)</li>
+                            @endforeach
+                        </ul>
+                        <div class="mt-4">
+                            <x-drive.change-fields type-model="uploadChangeType" notes-model="uploadNotes" />
+                        </div>
+                    </div>
+                @endif
+
                 <div class="mt-6 flex justify-end gap-3">
                     <button type="button" @click="$wire.showUploadModal = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
                     <x-primary-button wire:loading.attr="disabled" wire:target="uploadFiles">Upload</x-primary-button>
@@ -691,25 +750,24 @@
                 <h2 class="text-lg font-medium text-gray-900">Add new version</h2>
                 <p class="mt-1 truncate text-sm font-medium text-gray-700" title="{{ $this->newVersionDocument->original_name }}">{{ $this->newVersionDocument->original_name }}</p>
                 <p class="mt-1 text-sm text-gray-500">
-                    The file you choose becomes version {{ $this->newVersionDocument->nextVersionNumber() }}. The document keeps its name, and version {{ $this->newVersionDocument->current_version }} stays in the version history.
+                    The document keeps its name whatever the new file is called, and version {{ $this->newVersionDocument->version_label }} stays in the version history. The new version has to be a PDF.
                     @if (auth()->user()->isSuperAdmin())
                         It's approved straight away.
                     @elseif ($this->newVersionDocument->isApproved())
-                        Everyone keeps using version {{ $this->newVersionDocument->current_version }} until the new one is approved.
+                        Everyone keeps using version {{ $this->newVersionDocument->version_label }} until the new one is approved.
                     @else
                         Others can't open the document until it's approved.
                     @endif
                     @if ($this->newVersionDocument->pendingVersion)
-                        It replaces version {{ $this->newVersionDocument->pendingVersion->version_number }}, which is still waiting for approval.
+                        It replaces version {{ $this->newVersionDocument->pendingVersion->version_label }}, which is still waiting for approval.
                     @endif
                 </p>
 
                 <form wire:submit="saveNewVersion" class="mt-4" x-data="{ uploadError: false }">
-                    @php $versionExtension = pathinfo($this->newVersionDocument->original_name, PATHINFO_EXTENSION); @endphp
                     <input
                         type="file"
                         wire:model="newVersionFile"
-                        @if ($versionExtension !== '') accept=".{{ $versionExtension }}" @endif
+                        accept=".pdf,application/pdf"
                         x-on:livewire-upload-start="uploadError = false"
                         x-on:livewire-upload-error="uploadError = true"
                         class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
@@ -722,9 +780,53 @@
 
                     <div wire:loading wire:target="newVersionFile" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
 
+                    <div class="mt-5">
+                        <x-drive.change-fields
+                            type-model="newVersionChangeType"
+                            notes-model="newVersionNotes"
+                            :minor-label="$this->newVersionDocument->nextVersionLabel('minor')"
+                            :major-label="$this->newVersionDocument->nextVersionLabel('major')"
+                        />
+                    </div>
+
                     <div class="mt-6 flex justify-end gap-3">
                         <button type="button" wire:click="closeNewVersion" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
                         <x-primary-button wire:loading.attr="disabled" wire:target="newVersionFile, saveNewVersion">Add version</x-primary-button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    @endif
+
+    @include('livewire.drive.partials.document-control')
+
+    {{-- Review Dates Modal --}}
+    @if ($this->reviewPeriodFolder)
+        @php $inheritedMonths = $this->reviewPeriodFolder->parent?->reviewMonths(); @endphp
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeReviewPeriod">
+            <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
+                <h2 class="text-lg font-medium text-gray-900">Review dates</h2>
+                <p class="mt-1 truncate text-sm font-medium text-gray-700">{{ $this->reviewPeriodFolder->name }}</p>
+                <p class="mt-1 text-sm text-gray-500">How often each document in this folder has to be reviewed, counted from its approval or last review. The owner and approvers get an email 30 days before. Subfolders follow this unless they have their own.</p>
+
+                <form wire:submit="saveReviewPeriod" class="mt-4">
+                    <x-input-label for="reviewPeriod" value="Review documents" />
+                    <select wire:model="reviewPeriod" id="reviewPeriod" class="mt-1 block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                        @if ($this->reviewPeriodFolder->parent_id)
+                            <option value="">Same as the folder above ({{ lcfirst($this::reviewPeriodLabel($inheritedMonths)) }})</option>
+                            <option value="0">No review dates</option>
+                        @else
+                            <option value="">No review dates</option>
+                        @endif
+                        @foreach ($this::REVIEW_PERIODS as $months => $label)
+                            <option value="{{ $months }}">Every {{ $label }}</option>
+                        @endforeach
+                    </select>
+                    <x-input-error :messages="$errors->get('reviewPeriod')" class="mt-2" />
+
+                    <div class="mt-6 flex justify-end gap-3">
+                        <button type="button" wire:click="closeReviewPeriod" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                        <x-primary-button>Save</x-primary-button>
                     </div>
                 </form>
             </div>
@@ -740,11 +842,30 @@
                     @if ($this->managingFolderInheritsFrom)
                         This folder follows the access list of &ldquo;{{ $this->managingFolderInheritsFrom->name }}&rdquo;. Add a person or team below to give it its own list instead.
                     @elseif ($this->managingFolder->isRestricted())
-                        Only the people and teams listed below can see this folder. Viewers can only view and download; editors can also upload and organize; approvers can also approve uploads. Team members automatically gain access as they join or leave the team. Subfolders follow this list unless they have their own.
+                        Only the people and teams listed below can see this folder. Viewers can only open files; editors can also upload; approvers can also approve uploads. Only people in the folder's own team can be editors or approvers. Subfolders follow this list unless they have their own.
                     @else
-                        This folder is currently open to everyone. Add a person or team below to restrict it.
+                        Everyone can preview approved files here, and the folder's team can upload. Add a person or team below to make it private.
                     @endif
                 </p>
+
+                @can('assignTeam', $this->managingFolder)
+                    <form wire:submit="saveFolderTeam" class="mt-4 border-b border-gray-100 pb-4">
+                        <x-input-label for="managingFolderTeamId" value="This folder belongs to" />
+                        <div class="mt-1 flex items-center gap-2">
+                            <select wire:model="managingFolderTeamId" id="managingFolderTeamId" class="block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500">
+                                <option value="">No team (only admins can add files)</option>
+                                @foreach ($this->allTeams as $team)
+                                    <option value="{{ $team->id }}">{{ $team->name }}</option>
+                                @endforeach
+                            </select>
+                            <x-primary-button>Save</x-primary-button>
+                        </div>
+                        <x-input-error :messages="$errors->get('managingFolderTeamId')" class="mt-2" />
+                        <x-action-message on="folder-team-saved" class="mt-2">Saved.</x-action-message>
+                    </form>
+                @else
+                    <p class="mt-3 text-sm text-gray-700">Team: {{ $this->managingFolder->teamFolder()?->team->name ?? 'none yet' }}</p>
+                @endcan
 
                 <ul class="mt-4 max-h-56 space-y-1 overflow-y-auto">
                     @forelse ($this->managingFolder->permissions as $permission)
@@ -817,6 +938,7 @@
                             </div>
                             <x-primary-button>Add</x-primary-button>
                         </form>
+                        <x-input-error :messages="$errors->get('newPermissionTeamId')" />
                     @endif
                 </div>
 
@@ -837,8 +959,13 @@
                 </div>
 
                 <dl class="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    <dt class="text-gray-500">Document reviews</dt>
+                    <dd class="text-gray-900">{{ $this::reviewPeriodLabel($this->folderDetails->reviewMonths()) }}</dd>
+
                     <dt class="text-gray-500">Location</dt>
                     <dd class="text-gray-900">{{ $this->folderDetails->parent?->name ?? 'Drive (root)' }}</dd>
+                    <dt class="text-gray-500">Team</dt>
+                    <dd class="text-gray-900">{{ $this->folderDetails->teamFolder()?->team->name ?? 'No team' }}</dd>
                     <dt class="text-gray-500">Created by</dt>
                     <dd class="text-gray-900">{{ $this->folderDetails->user->name }}</dd>
                     <dt class="text-gray-500">Created</dt>
@@ -850,7 +977,7 @@
                 <div class="mt-5 border-t border-gray-100 pt-4">
                     <h3 class="text-sm font-medium text-gray-900">Access</h3>
                     @if (! $this->folderDetailsAccessSource)
-                        <p class="mt-1 text-sm text-gray-500">This folder is open to everyone.</p>
+                        <p class="mt-1 text-sm text-gray-500">Everyone can preview approved files here.</p>
                     @else
                         @php
                             $grouped = $this->folderDetailsAccessSource->permissions->groupBy('access');
@@ -972,8 +1099,9 @@
 
                     <li class="flex items-center justify-between gap-3 rounded-md bg-primary-50 px-3 py-2 ring-1 ring-primary-200">
                         <div class="min-w-0">
-                            <p class="text-sm font-medium text-gray-900">Version {{ $historyDocument->current_version }} <span class="font-normal text-primary-700">(current{{ $historyDocument->isApproved() ? '' : ', '.($historyDocument->isRejected() ? 'rejected' : 'pending approval') }})</span></p>
+                            <p class="text-sm font-medium text-gray-900">Version {{ $historyDocument->version_label }} <span class="font-normal text-primary-700">(current{{ $historyDocument->isApproved() ? '' : ', '.($historyDocument->isRejected() ? 'rejected' : 'pending approval') }})</span></p>
                             <p class="text-xs text-gray-500" title="{{ $currentUploadedAt->format('M j, Y g:i A') }}">{{ number_format($historyDocument->size / 1024, 1) }} KB &middot; {{ $currentUploader->name }} &middot; {{ $currentUploadedAt->diffForHumans() }}</p>
+                            <x-drive.change-notes :type="$historyDocument->change_type" :notes="$historyDocument->change_notes" class="mt-1" />
                             @if ($historyDocument->approver)
                                 <p class="text-xs text-gray-500">{{ $historyDocument->isApproved() ? 'Approved' : 'Rejected' }} by {{ $historyDocument->approver->name }}</p>
                             @endif
@@ -982,7 +1110,9 @@
                             @if ($historyDocument->isPreviewable())
                                 <button type="button" wire:click="openPreview({{ $historyDocument->id }})" class="text-sm font-medium text-primary-700 hover:text-primary-900">Preview</button>
                             @endif
-                            <a href="{{ route('documents.download', $historyDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                            @can('download', $historyDocument)
+                                <a href="{{ route('documents.download', $historyDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                            @endcan
                         </div>
                     </li>
 
@@ -1011,33 +1141,16 @@
                 <div class="flex shrink-0 items-center justify-between border-b border-gray-100 px-5 py-3">
                     <h2 class="truncate text-sm font-medium text-gray-900">{{ $this->previewDocument->original_name }}</h2>
                     <div class="flex shrink-0 items-center gap-4">
-                        <a href="{{ route('documents.download', $this->previewDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                        @can('download', $this->previewDocument)
+                            <a href="{{ route('documents.download', $this->previewDocument) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                        @endcan
                         <button type="button" wire:click="closePreview" class="text-gray-400 hover:text-gray-600">
                             <svg class="size-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
                         </button>
                     </div>
                 </div>
 
-                <div class="min-h-0 flex-1 overflow-auto bg-gray-100">
-                    @php $previewKind = $this->previewDocument->previewKind(); @endphp
-                    @if ($previewKind === 'image')
-                        <div class="flex h-full items-center justify-center p-4">
-                            <img src="{{ route('documents.preview', $this->previewDocument) }}" class="max-h-full max-w-full object-contain" alt="{{ $this->previewDocument->original_name }}">
-                        </div>
-                    @elseif ($previewKind === 'pdf' || $previewKind === 'text')
-                        <iframe src="{{ route('documents.preview', $this->previewDocument) }}" class="h-full w-full bg-white" title="{{ $this->previewDocument->original_name }}"></iframe>
-                    @elseif ($previewKind === 'docx')
-                        <div class="h-full overflow-auto bg-white p-6">
-                            <p class="mb-3 text-xs text-gray-400">Formatting isn't preserved &mdash; showing text content only.</p>
-                            <pre class="whitespace-pre-wrap break-words font-sans text-sm text-gray-800">{{ $this->previewDocument->previewText() ?? "Couldn't read this file's contents." }}</pre>
-                        </div>
-                    @else
-                        <div class="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
-                            <svg class="size-12 text-gray-300" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
-                            <p class="text-sm text-gray-500">Preview isn't available for this file type.</p>
-                        </div>
-                    @endif
-                </div>
+                <x-drive.preview-content :document="$this->previewDocument" />
 
                 @if ($this->documentsToRead->contains('id', $this->previewDocument->id))
                     <div class="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-b-lg border-t border-amber-200 bg-amber-50 px-5 py-3">
@@ -1048,7 +1161,7 @@
                     </div>
                 @elseif ($this->previewConfirmation)
                     <p class="shrink-0 rounded-b-lg border-t border-green-200 bg-green-50 px-5 py-3 text-sm text-green-700">
-                        You confirmed reading version {{ $this->previewConfirmation->version_number }} on {{ $this->previewConfirmation->created_at->format('M j, Y') }}.
+                        You confirmed reading version {{ $this->previewDocument->version_label }} on {{ $this->previewConfirmation->created_at->format('M j, Y') }}.
                     </p>
                 @endif
             </div>
@@ -1084,16 +1197,20 @@
                             </div>
                         </li>
                     @empty
-                        <li class="py-6 text-center text-sm text-gray-500">No comments yet. Start the conversation below.</li>
+                        <li class="py-6 text-center text-sm text-gray-500">No comments yet.</li>
                     @endforelse
                 </ul>
 
                 <form wire:submit="addComment" class="mt-4 shrink-0 border-t border-gray-100 pt-4">
+                    @can('comment', $this->commentsDocument)
                     <textarea wire:model="newCommentBody" rows="2" placeholder="Add a comment&hellip;" class="block w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-primary-500 focus:ring-primary-500"></textarea>
                     <x-input-error class="mt-1" :messages="$errors->get('newCommentBody')" />
+                    @endcan
                     <div class="mt-3 flex justify-end gap-3">
                         <button type="button" wire:click="closeComments" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Close</button>
-                        <x-primary-button>Comment</x-primary-button>
+                        @can('comment', $this->commentsDocument)
+                            <x-primary-button>Comment</x-primary-button>
+                        @endcan
                     </div>
                 </form>
             </div>
@@ -1351,11 +1468,12 @@
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" wire:click.self="closeOrganizeModal">
             <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
                 <h2 class="text-lg font-medium text-gray-900">{{ $showMoveModal ? 'Move to' : 'Copy to' }}</h2>
-                <p class="mt-1 text-sm text-gray-500">Choose a destination folder, or leave unselected for Drive's root.</p>
+                <p class="mt-1 text-sm text-gray-500">{{ auth()->user()->isAdmin() ? "Choose a destination folder, or leave unselected for Drive's root." : "Choose one of your teams' folders." }}</p>
 
                 <x-text-input wire:model.live.debounce.300ms="folderPickerSearch" placeholder="Search folders&hellip;" class="mt-4 block w-full" />
 
                 <ul class="mt-3 max-h-64 space-y-1 overflow-y-auto">
+                    @if (auth()->user()->isAdmin())
                     <li>
                         <button
                             type="button"
@@ -1370,6 +1488,7 @@
                             Drive (root)
                         </button>
                     </li>
+                    @endif
                     @forelse ($this->destinationFolders as $destination)
                         <li>
                             <button

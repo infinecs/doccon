@@ -454,7 +454,7 @@ class Users extends Component
         return response()->streamDownload(function () {
             $out = fopen('php://output', 'w');
             fputcsv($out, self::CSV_COLUMNS);
-            fputcsv($out, ['Nur Aisyah', 'aisyah@example.com', 'staff', 'Quality', 'QA Executive', '']);
+            fputcsv($out, ['Nur Aisyah', 'aisyah@example.com', 'approver', 'Quality', 'QA Executive', '']);
             fclose($out);
         }, 'users-template.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
@@ -576,7 +576,7 @@ class Users extends Component
         unset($this->users, $this->totalUsers);
     }
 
-    /** Accepts the role key ("staff") or its label ("Staff", "Super admin"); blank means User. */
+    /** Accepts the role key ("approver") or its label ("Approver", "Super admin"); blank means User. */
     protected function roleFromCsv(string $value): string
     {
         $value = Str::lower(trim($value));

@@ -36,6 +36,7 @@ class UserFactory extends Factory
             'notify_email_folder_access_granted' => true,
             'notify_email_document_commented' => true,
             'notify_email_read_request' => true,
+            'notify_email_review_due' => true,
         ];
     }
 
@@ -66,13 +67,8 @@ class UserFactory extends Factory
         return $this->role(User::ROLE_ADMIN);
     }
 
-    public function manager(): static
+    public function approver(): static
     {
-        return $this->role(User::ROLE_MANAGER);
-    }
-
-    public function staff(): static
-    {
-        return $this->role(User::ROLE_STAFF);
+        return $this->role(User::ROLE_APPROVER);
     }
 }

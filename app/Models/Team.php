@@ -28,6 +28,14 @@ class Team extends Model
         return $this->belongsToMany(User::class)->orderBy('name');
     }
 
+    /**
+     * The top-level folders that belong to this team.
+     */
+    public function folders(): HasMany
+    {
+        return $this->hasMany(Folder::class);
+    }
+
     public function folderPermissions(): HasMany
     {
         return $this->hasMany(FolderPermission::class);

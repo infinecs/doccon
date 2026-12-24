@@ -14,12 +14,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
 use Livewire\Volt\Volt;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class NotificationPreferencesTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -47,11 +49,11 @@ class NotificationPreferencesTest extends TestCase
         Notification::fake();
 
         $uploader = User::factory()->create();
-        $manager = User::factory()->manager()->create(['notify_email_pending_approval' => false]);
-        $file = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+        $manager = User::factory()->approver()->create(['notify_email_pending_approval' => false]);
+        $file = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
-        \Livewire\Livewire::actingAs($uploader)
-            ->test(DriveIndex::class)
+        Livewire::actingAs($uploader)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$file])
             ->call('uploadFiles');
 
@@ -65,10 +67,10 @@ class NotificationPreferencesTest extends TestCase
         Notification::fake();
 
         $owner = User::factory()->create(['notify_email_document_reviewed' => false]);
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_PENDING]);
 
-        \Livewire\Livewire::actingAs($manager)->test(Approvals::class)->call('approve', $document->id);
+        Livewire::actingAs($manager)->test(Approvals::class)->call('approve', $document->id);
 
         Notification::assertSentTo($owner, DocumentReviewed::class, function ($notification, $channels) {
             return ! in_array('mail', $channels, true);
@@ -83,8 +85,8 @@ class NotificationPreferencesTest extends TestCase
         $grantee = User::factory()->create(['notify_email_folder_access_granted' => false]);
         $folder = Folder::factory()->for($owner)->create();
 
-        \Livewire\Livewire::actingAs($owner)
-            ->test(DriveIndex::class)
+        Livewire::actingAs($owner)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->call('openFolderSettings', $folder->id)
             ->set('newPermissionUserId', $grantee->id)
             ->set('newPermissionAccess', 'viewer')

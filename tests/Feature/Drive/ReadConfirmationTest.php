@@ -16,11 +16,12 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class ReadConfirmationTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected User $owner;
 
@@ -51,7 +52,7 @@ class ReadConfirmationTest extends TestCase
 
     protected function drive(User $user): Testable
     {
-        return Livewire::actingAs($user)->test(DriveIndex::class);
+        return Livewire::actingAs($user)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id]);
     }
 
     protected function ask(User $person): Testable
@@ -119,14 +120,14 @@ class ReadConfirmationTest extends TestCase
 
     public function test_a_new_version_has_to_be_confirmed_again_once_its_approved(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $this->ask($this->reader);
         $this->drive($this->reader)->call('openPreview', $this->document->id)->call('confirmRead', $this->document->id);
         Notification::fake();
 
         $this->travel(1)->hours();
         $this->drive($this->owner)->call('openNewVersion', $this->document->id)
-            ->set('newVersionFile', UploadedFile::fake()->createWithContent('v2.txt', 'new wording'))
+            ->set('newVersionFile', UploadedFile::fake()->createWithContent('v2.pdf', '%PDF-1.4 new wording'))
             ->call('saveNewVersion')->assertHasNoErrors();
         Notification::assertNotSentTo($this->reader, ReadConfirmationRequested::class);
         $this->assertCount(0, $this->drive($this->reader)->get('documentsToRead'));

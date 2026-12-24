@@ -15,6 +15,7 @@ class DocumentReview extends Model
         'document_id',
         'document_name',
         'version_number',
+        'version_label',
         'folder_id',
         'uploaded_by',
         'decision',
@@ -42,13 +43,18 @@ class DocumentReview extends Model
         return $this->belongsTo(User::class, 'reviewer_id');
     }
 
+    public function getVersionLabelAttribute(?string $value): ?string
+    {
+        return $value ?? ($this->version_number === null ? null : (string) $this->version_number);
+    }
+
     /**
      * The document's name, saying which version was reviewed if it wasn't the first.
      */
     public function subject(): string
     {
         return $this->version_number > 1
-            ? "Version {$this->version_number} of \"{$this->document_name}\""
+            ? "Version {$this->version_label} of \"{$this->document_name}\""
             : "\"{$this->document_name}\"";
     }
 

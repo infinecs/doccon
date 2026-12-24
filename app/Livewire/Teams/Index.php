@@ -95,6 +95,8 @@ class Index extends Component
 
     public function createTeam(): void
     {
+        Gate::authorize('create', Team::class);
+
         $data = $this->validate([
             'newTeamName' => ['required', 'string', 'max:255', 'unique:teams,name'],
             'newTeamDescription' => ['nullable', 'string', 'max:1000'],

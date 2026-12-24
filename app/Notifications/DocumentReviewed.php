@@ -85,7 +85,7 @@ class DocumentReviewed extends Notification
         $summary = "{$subject} was {$this->verb()}".($this->reviewer() ? " by {$this->reviewer()->name}" : '').'.';
 
         if (! $this->approved() && $this->document->isApproved()) {
-            $summary .= " Version {$this->document->current_version} is still in use.";
+            $summary .= " Version {$this->document->version_label} is still in use.";
         }
 
         return $summary;

@@ -9,11 +9,12 @@ use App\Models\FolderPermission;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class CommandPaletteTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_an_empty_query_returns_no_results(): void
     {
@@ -38,8 +39,8 @@ class CommandPaletteTest extends TestCase
 
     public function test_approvals_page_only_matches_for_users_who_can_approve(): void
     {
-        $staff = User::factory()->staff()->create();
-        $manager = User::factory()->manager()->create();
+        $staff = User::factory()->create();
+        $manager = User::factory()->approver()->create();
 
         $staffLabels = collect(Livewire::actingAs($staff)->test(CommandPalette::class)->set('query', 'appro')->get('matchingPages'))->pluck('label');
         $managerLabels = collect(Livewire::actingAs($manager)->test(CommandPalette::class)->set('query', 'appro')->get('matchingPages'))->pluck('label');

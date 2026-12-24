@@ -14,11 +14,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class DocumentApprovalTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -41,7 +42,7 @@ class DocumentApprovalTest extends TestCase
 
     public function test_the_approvals_page_renders_for_a_manager(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
 
         $this->actingAs($manager)->get(route('drive.approvals'))->assertOk()->assertSee('Approvals');
     }
@@ -60,7 +61,7 @@ class DocumentApprovalTest extends TestCase
         $this->assertSame('Contracts', $folder->name);
         $this->assertSame($user->id, $folder->user_id);
 
-        $file = UploadedFile::fake()->create('agreement.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('agreement.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -83,17 +84,17 @@ class DocumentApprovalTest extends TestCase
         Document::factory()->for($owner)->create(['status' => Document::STATUS_PENDING]);
 
         Livewire::actingAs($stranger)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->assertCount('documents', 0);
 
         Livewire::actingAs($owner)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->assertCount('documents', 1);
     }
 
     public function test_a_manager_can_approve_a_pending_document_making_it_visible_to_everyone(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $owner = User::factory()->create();
         $stranger = User::factory()->create();
 
@@ -110,13 +111,13 @@ class DocumentApprovalTest extends TestCase
         $this->assertSame($manager->id, $document->approved_by);
 
         Livewire::actingAs($stranger)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->assertCount('documents', 1);
     }
 
     public function test_a_manager_can_reject_a_pending_document_with_a_reason(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $owner = User::factory()->create();
 
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_PENDING]);
@@ -135,7 +136,7 @@ class DocumentApprovalTest extends TestCase
 
     public function test_a_manager_cannot_approve_their_own_upload(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->for($manager)->create(['status' => Document::STATUS_PENDING]);
 
         Livewire::actingAs($manager)
@@ -148,7 +149,7 @@ class DocumentApprovalTest extends TestCase
 
     public function test_a_staff_user_is_forbidden_from_the_approvals_queue(): void
     {
-        $staff = User::factory()->staff()->create();
+        $staff = User::factory()->create();
 
         Livewire::actingAs($staff)->test(Approvals::class)->assertForbidden();
     }
@@ -179,7 +180,7 @@ class DocumentApprovalTest extends TestCase
     {
         $owner = User::factory()->create();
         $stranger = User::factory()->create();
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
 
         Storage::disk('local')->put('documents/secret.txt', 'contents');
         $document = Document::factory()->for($owner)->create([
@@ -215,8 +216,8 @@ class DocumentApprovalTest extends TestCase
     public function test_a_folder_specific_approver_can_approve_documents_in_that_folder_only(): void
     {
         $folderOwner = User::factory()->create();
-        $folderApprover = User::factory()->manager()->create();
-        $otherManager = User::factory()->manager()->create();
+        $folderApprover = User::factory()->approver()->create();
+        $otherManager = User::factory()->approver()->create();
         $uploader = User::factory()->create();
 
         $restrictedFolder = Folder::factory()->for($folderOwner)->create();
@@ -277,7 +278,7 @@ class DocumentApprovalTest extends TestCase
     public function test_only_managers_and_above_can_be_assigned_as_folder_approvers(): void
     {
         $owner = User::factory()->create();
-        $staff = User::factory()->staff()->create();
+        $staff = User::factory()->create();
         $folder = Folder::factory()->for($owner)->create();
 
         Livewire::actingAs($owner)
@@ -309,7 +310,7 @@ class DocumentApprovalTest extends TestCase
             ->assertCount('documents', 1);
 
         // But cannot upload a file into it.
-        $file = UploadedFile::fake()->create('secret.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('secret.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($viewer)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -352,9 +353,9 @@ class DocumentApprovalTest extends TestCase
         $stranger = User::factory()->create();
 
         $team = Team::factory()->create();
-        $team->members()->attach([$memberA->id, $memberB->id]);
+        $team->members()->attach([$owner->id, $memberA->id, $memberB->id]);
 
-        $folder = Folder::factory()->for($owner)->create();
+        $folder = Folder::factory()->for($owner)->create(['team_id' => $team->id]);
 
         Livewire::actingAs($owner)
             ->test(DriveIndex::class)
@@ -404,7 +405,7 @@ class DocumentApprovalTest extends TestCase
     public function test_a_users_direct_grant_and_team_grant_combine_to_the_highest_access_level(): void
     {
         $owner = User::factory()->create();
-        $user = User::factory()->manager()->create();
+        $user = User::factory()->approver()->create();
 
         $team = Team::factory()->create();
         $team->members()->attach($user->id);
@@ -422,7 +423,7 @@ class DocumentApprovalTest extends TestCase
     {
         $user = User::factory()->create();
         $folder = Folder::factory()->for($user)->create();
-        $file = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])

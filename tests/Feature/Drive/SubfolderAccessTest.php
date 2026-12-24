@@ -14,11 +14,12 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class SubfolderAccessTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected User $owner;
 
@@ -111,13 +112,13 @@ class SubfolderAccessTest extends TestCase
     {
         Notification::fake();
 
-        $approver = User::factory()->manager()->create();
-        $otherManager = User::factory()->manager()->create();
+        $approver = User::factory()->approver()->create();
+        $otherManager = User::factory()->approver()->create();
         $this->grant($this->parent, $approver, 'approver');
 
         Livewire::actingAs($this->editor)
             ->test(DriveIndex::class, ['folderId' => $this->grandchild->id])
-            ->set('uploads', [UploadedFile::fake()->create('new.pdf', 10)])
+            ->set('uploads', [UploadedFile::fake()->createWithContent('new.pdf', '%PDF-1.4 test')])
             ->call('uploadFiles')
             ->assertHasNoErrors();
 
@@ -153,6 +154,7 @@ class SubfolderAccessTest extends TestCase
         Livewire::actingAs($this->viewer)
             ->test(DriveIndex::class)
             ->call('openCopyModal', "folder-{$this->parent->id}")
+            ->set('destinationFolderId', $this->sharedFolder()->id)
             ->call('confirmCopy')
             ->assertHasNoErrors();
 
@@ -171,7 +173,7 @@ class SubfolderAccessTest extends TestCase
                 ->call($openModal, "document-{$mine->id}")
                 ->get('destinationFolders');
 
-            $this->assertSame([$open->id], $offered->pluck('id')->all());
+            $this->assertSame([$open->id, $this->sharedFolder()->id], $offered->pluck('id')->all());
         }
     }
 
@@ -196,7 +198,7 @@ class SubfolderAccessTest extends TestCase
             }
         }
 
-        $this->assertNull($file->fresh()->folder_id);
+        $this->assertSame($this->sharedFolder()->id, $file->fresh()->folder_id);
         $this->assertNull($folder->fresh()->parent_id);
         $this->assertSame($documents, Document::count());
         $this->assertSame($folders, Folder::count());

@@ -9,17 +9,18 @@ use App\Notifications\DocumentReviewed;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class BulkApprovalsTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_a_manager_can_bulk_approve_several_pending_documents(): void
     {
         Notification::fake();
 
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $owner = User::factory()->create();
         $documents = Document::factory()->for($owner)->count(3)->create(['status' => Document::STATUS_PENDING]);
 
@@ -38,7 +39,7 @@ class BulkApprovalsTest extends TestCase
 
     public function test_bulk_approve_skips_the_managers_own_upload_without_failing(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $ownDocument = Document::factory()->for($manager)->create(['status' => Document::STATUS_PENDING]);
         $otherDocument = Document::factory()->create(['status' => Document::STATUS_PENDING]);
 
@@ -56,7 +57,7 @@ class BulkApprovalsTest extends TestCase
     {
         Notification::fake();
 
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $owner = User::factory()->create();
         $documents = Document::factory()->for($owner)->count(2)->create(['status' => Document::STATUS_PENDING]);
 
@@ -79,7 +80,7 @@ class BulkApprovalsTest extends TestCase
 
     public function test_bulk_reject_requires_a_reason(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->create(['status' => Document::STATUS_PENDING]);
 
         Livewire::actingAs($manager)
@@ -93,7 +94,7 @@ class BulkApprovalsTest extends TestCase
 
     public function test_toggle_select_all_only_selects_documents_the_manager_can_act_on(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $ownDocument = Document::factory()->for($manager)->create(['status' => Document::STATUS_PENDING]);
         $otherDocument = Document::factory()->create(['status' => Document::STATUS_PENDING]);
 

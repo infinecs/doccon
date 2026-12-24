@@ -4,6 +4,7 @@ namespace App\Livewire\Drive;
 
 use App\Models\ApprovalDelegation;
 use App\Models\Document;
+use App\Models\DocumentAccess;
 use App\Models\DocumentReview;
 use App\Models\Folder;
 use App\Models\User;
@@ -22,6 +23,8 @@ class Approvals extends Component
     public const AGING_HOURS = 48;
 
     public ?int $reviewingId = null;
+
+    public ?int $previewingId = null;
 
     public string $rejectionReason = '';
 
@@ -143,7 +146,7 @@ class Approvals extends Component
             ->sortBy(fn (Document $document) => $document->submittedAt(), SORT_REGULAR, $this->sortDirection === 'desc')
             ->filter(fn (Document $document) => $document->folder
                 ? $document->folder->userCanApprove($user)
-                : $user->canApprove())
+                : $user->canApproveOutsideFolders())
             ->values();
     }
 
@@ -188,6 +191,54 @@ class Approvals extends Component
         return $this->pendingBase->map(fn (Document $document) => $document->submitter())->unique('id')->sortBy('name')->values();
     }
 
+    /**
+     * The document being previewed. Null once it's been reviewed or has a newer version
+     * than the one on screen, so a preview never shows something else than what's decided on.
+     */
+    #[Computed]
+    public function previewDocument(): ?Document
+    {
+        $document = $this->previewingId ? Document::with('pendingVersion')->find($this->previewingId) : null;
+
+        return $document
+            && Gate::allows('viewUnapproved', $document)
+            && $document->versionAwaitingReview() !== null
+            && $document->versionAwaitingReview() === ($this->shownVersions[$document->id] ?? null)
+                ? $document
+                : null;
+    }
+
+    public function openPreview(int $id): void
+    {
+        $document = Document::findOrFail($id);
+
+        Gate::authorize('viewUnapproved', $document);
+
+        $this->previewingId = $id;
+        unset($this->previewDocument);
+
+        if (! $this->previewDocument) {
+            $this->previewingId = null;
+            $this->addError('review', "\"{$document->original_name}\" was reviewed or replaced by a newer version after you opened this page. The list is now up to date.");
+            unset($this->shownVersions[$id], $this->pendingBase, $this->pending);
+
+            return;
+        }
+
+        DocumentAccess::create([
+            'document_id' => $document->id,
+            'document_name' => $document->original_name,
+            'user_id' => Auth::id(),
+            'action' => DocumentAccess::ACTION_VIEWED,
+        ]);
+    }
+
+    public function closePreview(): void
+    {
+        $this->previewingId = null;
+        unset($this->previewDocument);
+    }
+
     public function toggleSelected(int $id): void
     {
         if (($index = array_search($id, $this->selected, true)) !== false) {
@@ -219,6 +270,7 @@ class Approvals extends Component
             $this->reportOutdated([$document]);
         }
 
+        $this->closePreview();
         unset($this->shownVersions[$id], $this->pendingBase, $this->pending);
     }
 
@@ -270,6 +322,7 @@ class Approvals extends Component
 
     public function startReject(int $id): void
     {
+        $this->closePreview();
         $this->reviewingId = $id;
         $this->rejectionReason = '';
     }
@@ -341,7 +394,7 @@ class Approvals extends Component
             ->filter(function (DocumentReview $review) use ($user) {
                 $folder = $review->folder_id ? Folder::find($review->folder_id) : null;
 
-                return $folder ? $folder->userCanApprove($user) : $user->canApprove();
+                return $folder ? $folder->userCanApprove($user) : $user->canApproveOutsideFolders();
             })
             ->values();
     }
@@ -385,7 +438,7 @@ class Approvals extends Component
             foreach ($history as $review) {
                 fputcsv($handle, [
                     $review->document_name,
-                    $review->version_number ?? '',
+                    $review->version_label ?? '',
                     ucfirst($review->decision),
                     $review->folder->name ?? 'Drive root',
                     $review->uploader->name ?? 'Deleted user',

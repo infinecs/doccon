@@ -15,11 +15,13 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
+use Tests\Concerns\MakesPdfs;
 use Tests\TestCase;
 
 class VersionApprovalTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, MakesPdfs, RefreshDatabase;
 
     protected User $owner;
 
@@ -33,18 +35,19 @@ class VersionApprovalTest extends TestCase
     {
         parent::setUp();
 
+        $this->withoutDefer();
         Storage::fake('local');
         Notification::fake();
 
         $this->owner = User::factory()->create();
-        $this->manager = User::factory()->manager()->create();
+        $this->manager = User::factory()->approver()->create();
         $this->reader = User::factory()->create();
 
-        Storage::disk('local')->put('documents/v1.txt', 'first wording');
+        Storage::disk('local')->put('documents/v1.pdf', $this->pdf('first wording'));
         $this->document = Document::factory()->for($this->owner)->create([
-            'original_name' => 'Policy.txt',
-            'path' => 'documents/v1.txt',
-            'mime_type' => 'text/plain',
+            'original_name' => 'Policy.pdf',
+            'path' => 'documents/v1.pdf',
+            'mime_type' => 'application/pdf',
             'content' => 'first wording',
             'status' => Document::STATUS_APPROVED,
             'approved_by' => $this->manager->id,
@@ -55,9 +58,10 @@ class VersionApprovalTest extends TestCase
     protected function addVersion(string $contents, ?User $user = null): void
     {
         Livewire::actingAs($user ?? $this->owner)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->call('openNewVersion', $this->document->id)
-            ->set('newVersionFile', UploadedFile::fake()->createWithContent('new.txt', $contents))
+            ->set('newVersionFile', UploadedFile::fake()->createWithContent('new.pdf', $this->pdf($contents)))
+            ->set('newVersionChangeType', 'major')
             ->call('saveNewVersion')
             ->assertHasNoErrors();
 
@@ -80,15 +84,15 @@ class VersionApprovalTest extends TestCase
 
         $this->addVersion('second wording');
 
-        $this->assertSame('first wording', $this->downloadAs($this->reader));
+        $this->assertStringContainsString('(first wording)', $this->downloadAs($this->reader));
         $this->actingAs($this->reader)->get(route('share.show', $link->token))->assertOk();
 
-        Livewire::actingAs($this->reader)->test(DriveIndex::class)->assertSee('Policy.txt')->assertDontSee('v2 pending')
-            ->set('search', 'second wording')->assertDontSee('Policy.txt');
-        Livewire::actingAs($this->owner)->test(DriveIndex::class)->assertSee('v2 pending');
-        Livewire::actingAs($this->manager)->test(DriveIndex::class)->assertSee('v2 pending');
+        Livewire::actingAs($this->reader)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->assertSee('Policy.pdf')->assertDontSee('v2 pending')
+            ->set('search', 'second wording')->assertDontSee('Policy.pdf');
+        Livewire::actingAs($this->owner)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->assertSee('v2 pending');
+        Livewire::actingAs($this->manager)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->assertSee('v2 pending');
 
-        Notification::assertSentTo($this->manager, DocumentPendingApproval::class, fn ($notification) => str_contains($notification->toArray($this->manager)['message'], 'uploaded version 2 of "Policy.txt"'));
+        Notification::assertSentTo($this->manager, DocumentPendingApproval::class, fn ($notification) => str_contains($notification->toArray($this->manager)['message'], 'uploaded version 2 of "Policy.pdf"'));
     }
 
     public function test_approving_a_new_version_makes_it_current_and_supersedes_the_old_one(): void
@@ -101,7 +105,7 @@ class VersionApprovalTest extends TestCase
         $this->assertSame(2, $this->document->current_version);
         $this->assertTrue($this->document->isApproved());
         $this->assertSame('second wording', $this->document->content);
-        $this->assertSame('second wording', $this->downloadAs($this->reader));
+        $this->assertStringContainsString('(second wording)', $this->downloadAs($this->reader));
 
         $old = $this->document->versions()->sole();
         $this->assertSame(1, $old->version_number);
@@ -110,10 +114,10 @@ class VersionApprovalTest extends TestCase
 
         // Superseded versions were approved, so anyone who can open the document can still get them.
         $this->actingAs($this->reader)->get(route('documents.versions.download', [$this->document, $old]))->assertOk();
-        Livewire::actingAs($this->reader)->test(DriveIndex::class)->call('openVersionHistory', $this->document->id)->assertSee('Superseded');
+        Livewire::actingAs($this->reader)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->call('openVersionHistory', $this->document->id)->assertSee('Superseded');
 
         $this->assertDatabaseHas('document_reviews', ['document_id' => $this->document->id, 'version_number' => 2, 'decision' => 'approved']);
-        Notification::assertSentTo($this->owner, DocumentReviewed::class, fn ($notification) => str_starts_with($notification->toArray($this->owner)['message'], 'Version 2 of "Policy.txt" was approved'));
+        Notification::assertSentTo($this->owner, DocumentReviewed::class, fn ($notification) => str_starts_with($notification->toArray($this->owner)['message'], 'Version 2 of "Policy.pdf" was approved'));
     }
 
     public function test_rejecting_a_new_version_leaves_the_approved_one_in_use(): void
@@ -129,13 +133,13 @@ class VersionApprovalTest extends TestCase
         $this->document->refresh();
         $this->assertTrue($this->document->isApproved());
         $this->assertSame(1, $this->document->current_version);
-        $this->assertSame('first wording', $this->downloadAs($this->reader));
+        $this->assertStringContainsString('(first wording)', $this->downloadAs($this->reader));
 
         $rejected = $this->document->versions()->sole();
         $this->assertTrue($rejected->isRejected());
         $this->assertSame('Wrong logo', $rejected->rejection_reason);
 
-        Livewire::actingAs($this->owner)->test(DriveIndex::class)->assertSee('v2 rejected')->assertSee('Wrong logo');
+        Livewire::actingAs($this->owner)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->assertSee('v2 rejected')->assertSee('Wrong logo');
         Notification::assertSentTo($this->owner, DocumentReviewed::class, function ($notification) {
             $data = $notification->toArray($this->owner);
 
@@ -166,8 +170,8 @@ class VersionApprovalTest extends TestCase
             }
         }
 
-        $this->assertCount(0, Livewire::actingAs($this->reader)->test(DriveIndex::class)->call('openVersionHistory', $this->document->id)->get('versionHistoryVersions'));
-        $this->assertCount(2, Livewire::actingAs($this->owner)->test(DriveIndex::class)->call('openVersionHistory', $this->document->id)->get('versionHistoryVersions'));
+        $this->assertCount(0, Livewire::actingAs($this->reader)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->call('openVersionHistory', $this->document->id)->get('versionHistoryVersions'));
+        $this->assertCount(2, Livewire::actingAs($this->owner)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->call('openVersionHistory', $this->document->id)->get('versionHistoryVersions'));
     }
 
     public function test_restoring_a_version_needs_approval(): void
@@ -176,7 +180,7 @@ class VersionApprovalTest extends TestCase
         $this->approvals()->call('startReject', $this->document->id)->set('rejectionReason', 'No')->call('reject');
         $rejected = $this->document->versions()->sole();
 
-        $drive = Livewire::actingAs($this->owner)->test(DriveIndex::class)
+        $drive = Livewire::actingAs($this->owner)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->call('openVersionHistory', $this->document->id)
             ->assertSee('Resubmit')
             ->call('restoreVersion', $this->document->id, $rejected->id)
@@ -184,14 +188,14 @@ class VersionApprovalTest extends TestCase
 
         $this->document->refresh();
         $this->assertSame(1, $this->document->current_version);
-        $this->assertSame('first wording', $this->downloadAs($this->reader));
+        $this->assertStringContainsString('(first wording)', $this->downloadAs($this->reader));
         $this->assertSame(3, $this->document->pendingVersion->version_number);
 
         $this->actingAs($this->owner);
         $drive->call('restoreVersion', $this->document->id, $this->document->pendingVersion->id)->assertNotFound();
 
         $this->approvals()->call('approve', $this->document->id);
-        $this->assertSame('second wording', $this->downloadAs($this->reader));
+        $this->assertStringContainsString('(second wording)', $this->downloadAs($this->reader));
         $this->assertSame(3, $this->document->fresh()->current_version);
     }
 
@@ -203,7 +207,7 @@ class VersionApprovalTest extends TestCase
         $this->assertSame(3, $this->document->current_version);
         $this->assertNull($this->document->pendingVersion);
         $this->assertNull($this->document->newerVersion());
-        $this->assertSame('third wording', $this->downloadAs($this->reader));
+        $this->assertStringContainsString('(third wording)', $this->downloadAs($this->reader));
         $this->assertSame([2 => 'withdrawn', 1 => 'approved'], $this->document->versions()->pluck('status', 'version_number')->all());
     }
 

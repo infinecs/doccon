@@ -6,15 +6,15 @@ use App\Models\Document;
 use App\Models\Folder;
 use App\Models\ShareLink;
 use App\Models\User;
+use App\Services\ControlledCopies;
+use App\Services\DocumentZip;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
-use ZipArchive;
 
 class ShareController extends Controller
 {
@@ -52,7 +52,7 @@ class ShareController extends Controller
             'documents' => Document::query()
                 ->withoutContent()
                 ->where('folder_id', $folder->id)
-                ->where('status', Document::STATUS_APPROVED)
+                ->published()
                 ->orderBy('original_name')
                 ->get(),
         ]);
@@ -80,14 +80,7 @@ class ShareController extends Controller
 
         $link->recordAccess();
 
-        $headers = ['X-Content-Type-Options' => 'nosniff'];
-
-        if ($kind === 'text') {
-            // Never let an uploaded HTML or script file run on this site.
-            $headers['Content-Type'] = 'text/plain; charset=UTF-8';
-        }
-
-        return Storage::disk('local')->response($file->path, $file->original_name, $headers);
+        return app(ControlledCopies::class)->preview($file, $this->readerName($link));
     }
 
     public function downloadFile(Request $request, string $token, int $document)
@@ -100,7 +93,20 @@ class ShareController extends Controller
 
         $link->recordAccess();
 
-        return Storage::disk('local')->download($file->path, $file->original_name);
+        return app(ControlledCopies::class)->download($file, $this->readerName($link));
+    }
+
+    /**
+     * Who to name in the watermark. Somebody without an account is only known by whose link
+     * they used.
+     */
+    protected function readerName(ShareLink $link): string
+    {
+        return match (true) {
+            Auth::check() => ControlledCopies::readerName(Auth::user()),
+            $link->creator !== null => 'a guest, shared by '.ControlledCopies::readerName($link->creator),
+            default => 'a guest',
+        };
     }
 
     /**
@@ -127,7 +133,7 @@ class ShareController extends Controller
         $document = Document::query()
             ->withoutContent()
             ->whereKey($documentId)
-            ->where('status', Document::STATUS_APPROVED)
+            ->published()
             ->firstOrFail();
 
         abort_unless($document->folder_id !== null && $this->sharedFolder($link, $document->folder_id), 404);
@@ -180,7 +186,7 @@ class ShareController extends Controller
         return Folder::query()
             ->where('parent_id', $folder->id)
             ->withExists('permissions')
-            ->withCount(['documents' => fn ($query) => $query->where('status', Document::STATUS_APPROVED)])
+            ->withCount(['documents' => fn ($query) => $query->published()])
             ->orderBy('name')
             ->get()
             ->filter(fn (Folder $child) => $this->sharerCanOpen($link, $child))
@@ -256,49 +262,28 @@ class ShareController extends Controller
             $document = $link->document;
             abort_unless(Storage::disk('local')->exists($document->path), 404);
 
-            return Storage::disk('local')->download($document->path, $document->original_name);
+            return app(ControlledCopies::class)->download($document, $this->readerName($link));
         }
 
         $folder = $this->sharedFolder($link, $request->integer('folder') ?: null);
         abort_unless($folder, 404);
 
-        return $this->downloadFolderZip($folder, $link->creator);
-    }
+        $zip = new DocumentZip($this->readerName($link));
+        $this->addFolderToZip($zip, $folder, $folder->name, $link->creator);
 
-    protected function downloadFolderZip(Folder $folder, ?User $sharedBy)
-    {
-        $zipPath = storage_path('app/tmp/'.Str::uuid().'.zip');
-
-        if (! is_dir(dirname($zipPath))) {
-            mkdir(dirname($zipPath), 0755, true);
-        }
-
-        $zip = new ZipArchive;
-        $openResult = $zip->open($zipPath, ZipArchive::CREATE);
-        abort_unless($openResult === true, 500, "Could not create zip archive (error code {$openResult}).");
-
-        $this->addFolderToZip($zip, $folder, $folder->name, $sharedBy);
-
-        $zip->close();
-        abort_unless(file_exists($zipPath), 500, 'Zip archive was not written.');
-
-        return response()->download($zipPath, $folder->name.'.zip')->deleteFileAfterSend(true);
+        return $zip->download($folder->name.'.zip');
     }
 
     /**
      * A subfolder with its own access list is only included if the person who shared
      * the link can open it themselves.
      */
-    protected function addFolderToZip(ZipArchive $zip, Folder $folder, string $path, ?User $sharedBy): void
+    protected function addFolderToZip(DocumentZip $zip, Folder $folder, string $path, ?User $sharedBy): void
     {
-        $zip->addEmptyDir($path);
+        $zip->addFolder($path);
 
-        $documents = Document::query()->where('folder_id', $folder->id)->where('status', Document::STATUS_APPROVED)->get();
-
-        foreach ($documents as $document) {
-            if (Storage::disk('local')->exists($document->path)) {
-                $zip->addFile(Storage::disk('local')->path($document->path), $path.'/'.$document->original_name);
-            }
+        foreach (Document::query()->withoutContent()->where('folder_id', $folder->id)->published()->get() as $document) {
+            $zip->addDocument($document, $path.'/'.$document->original_name);
         }
 
         foreach (Folder::where('parent_id', $folder->id)->get() as $child) {
@@ -355,7 +340,7 @@ class ShareController extends Controller
         }
 
         if ($link->document) {
-            return $link->document->trashed() || ! $link->document->isApproved();
+            return $link->document->trashed() || ! $link->document->isApproved() || $link->document->isObsolete();
         }
 
         if ($link->folder) {

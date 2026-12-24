@@ -11,26 +11,29 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
+use Tests\Concerns\MakesPdfs;
 use Tests\TestCase;
 
 class FullTextSearchTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, MakesPdfs, RefreshDatabase;
 
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->withoutDefer();
         Storage::fake('local');
     }
 
-    public function test_uploading_a_text_file_indexes_its_content_for_search(): void
+    public function test_uploading_a_file_indexes_its_content_for_search(): void
     {
         $user = User::factory()->create();
-        $file = UploadedFile::fake()->createWithContent('minutes.txt', "Q3 budget review\nAttendees: Alice, Bob");
+        $file = UploadedFile::fake()->createWithContent('minutes.pdf', $this->pdf('Q3 budget review', 'Attendees: Alice, Bob'));
 
         Livewire::actingAs($user)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$file])
             ->call('uploadFiles')
             ->assertHasNoErrors();
@@ -53,7 +56,7 @@ class FullTextSearchTest extends TestCase
             'status' => Document::STATUS_APPROVED,
         ]);
 
-        $component = Livewire::actingAs($user)->test(DriveIndex::class)->set('search', 'budget review');
+        $component = Livewire::actingAs($user)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->set('search', 'budget review');
 
         $keys = collect($component->get('items'))->pluck('key');
         $this->assertTrue($keys->contains('document-'.$document->id));
@@ -74,7 +77,7 @@ class FullTextSearchTest extends TestCase
             'status' => Document::STATUS_APPROVED,
         ]);
 
-        $component = Livewire::actingAs($user)->test(DriveIndex::class)->set('search', 'budget');
+        $component = Livewire::actingAs($user)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->set('search', 'budget');
 
         $items = collect($component->get('items'))->keyBy('key');
         $this->assertFalse($items['document-'.$matchesFilename->id]['matched_in_content']);
@@ -85,14 +88,14 @@ class FullTextSearchTest extends TestCase
     {
         $user = User::factory()->create();
         $folder = Folder::factory()->for($user)->create();
-        $original = UploadedFile::fake()->createWithContent('notes.txt', 'Draft version, ignore.');
+        $original = UploadedFile::fake()->createWithContent('notes.pdf', $this->pdf('Draft version, ignore.'));
 
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
             ->set('uploads', [$original])
             ->call('uploadFiles');
 
-        $newVersion = UploadedFile::fake()->createWithContent('notes.txt', 'Final approved wording.');
+        $newVersion = UploadedFile::fake()->createWithContent('notes.pdf', $this->pdf('Final approved wording.'));
 
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -118,7 +121,7 @@ class FullTextSearchTest extends TestCase
             'status' => Document::STATUS_APPROVED,
         ]);
 
-        $component = Livewire::actingAs($stranger)->test(DriveIndex::class)->set('search', 'Classified budget');
+        $component = Livewire::actingAs($stranger)->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])->set('search', 'Classified budget');
 
         $this->assertCount(0, $component->get('items'));
     }

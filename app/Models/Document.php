@@ -27,6 +27,9 @@ class Document extends Model
 
     public const STATUS_REJECTED = 'rejected';
 
+    /** Reviews due within this many days are pointed out, and people are emailed about them. */
+    public const REVIEW_NOTICE_DAYS = 30;
+
     public const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
     /**
@@ -54,6 +57,18 @@ class Document extends Model
         'current_version',
         'version_uploaded_by',
         'version_uploaded_at',
+        'version_label',
+        'change_type',
+        'change_notes',
+        'code',
+        'title',
+        'last_reviewed_at',
+        'last_reviewed_by',
+        'review_reminded_at',
+        'obsolete_at',
+        'obsolete_by',
+        'obsolete_reason',
+        'replaced_by_id',
     ];
 
     protected function casts(): array
@@ -64,6 +79,9 @@ class Document extends Model
             'version_uploaded_at' => 'datetime',
             'content_indexed_at' => 'datetime',
             'approvers_notified_at' => 'datetime',
+            'last_reviewed_at' => 'datetime',
+            'review_reminded_at' => 'datetime',
+            'obsolete_at' => 'datetime',
         ];
     }
 
@@ -85,6 +103,19 @@ class Document extends Model
     public function deletedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'deleted_by');
+    }
+
+    public function obsoletedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'obsolete_by');
+    }
+
+    /**
+     * The document to use instead of this one, now that it's obsolete.
+     */
+    public function replacedBy(): BelongsTo
+    {
+        return $this->belongsTo(Document::class, 'replaced_by_id');
     }
 
     public function flags(): HasMany
@@ -137,6 +168,33 @@ class Document extends Model
     }
 
     /**
+     * The current version as people see it, like "1.1". Documents from before minor
+     * versions existed have none stored, so their number is used.
+     */
+    public function getVersionLabelAttribute(?string $value): string
+    {
+        return $value ?? (string) ($this->current_version ?? 1);
+    }
+
+    /**
+     * What the next version will be called: from 1, a minor change gives 1.1 and a major
+     * one gives 2. Labels already in the history, even rejected ones, aren't used again.
+     */
+    public function nextVersionLabel(string $changeType): string
+    {
+        $parse = fn (string $label) => array_map('intval', explode('.', $label.'.0'));
+        $used = $this->versions()->get()->pluck('version_label')->push($this->version_label)->map($parse);
+
+        if ($changeType === DocumentVersion::CHANGE_MAJOR) {
+            return (string) ($used->max(fn (array $label) => $label[0]) + 1);
+        }
+
+        $major = $parse($this->version_label)[0];
+
+        return $major.'.'.($used->filter(fn (array $label) => $label[0] === $major)->max(fn (array $label) => $label[1]) + 1);
+    }
+
+    /**
      * Documents with something to review: never approved, or with a new version waiting.
      */
     public function scopeAwaitingReview(Builder $query): void
@@ -150,6 +208,11 @@ class Document extends Model
     public function versionAwaitingReview(): ?int
     {
         return $this->pendingVersion?->version_number ?? ($this->isPending() ? $this->current_version : null);
+    }
+
+    public function versionLabelAwaitingReview(): ?string
+    {
+        return $this->pendingVersion?->version_label ?? ($this->isPending() ? $this->version_label : null);
     }
 
     /**
@@ -224,14 +287,94 @@ class Document extends Model
     {
         $teamIds = $user->teams()->pluck('teams.id');
 
-        $query->where('status', self::STATUS_APPROVED)
-            ->where('user_id', '!=', $user->id)
+        $query->published()
+            ->where('documents.user_id', '!=', $user->id)
             ->whereHas('readRequests', fn (Builder $query) => $query->where(
                 fn (Builder $query) => $query->where('user_id', $user->id)->orWhereIn('team_id', $teamIds)
             ))
             ->whereDoesntHave('readConfirmations', fn (Builder $query) => $query
                 ->where('user_id', $user->id)
                 ->whereColumn('version_number', 'documents.current_version'));
+    }
+
+    /**
+     * Everything except documents that were retired.
+     */
+    public function scopeNotObsolete(Builder $query): void
+    {
+        $query->whereNull($query->qualifyColumn('obsolete_at'));
+    }
+
+    /**
+     * Approved and not retired: the documents people should be using.
+     */
+    public function scopePublished(Builder $query): void
+    {
+        $query->where($query->qualifyColumn('status'), self::STATUS_APPROVED)->notObsolete();
+    }
+
+    /**
+     * Match on the file name, title or document code.
+     */
+    public function scopeNamedLike(Builder $query, string $term): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->where('original_name', 'like', "%{$term}%")
+            ->orWhere('title', 'like', "%{$term}%")
+            ->orWhere('code', 'like', "%{$term}%"));
+    }
+
+    public function isObsolete(): bool
+    {
+        return $this->obsolete_at !== null;
+    }
+
+    /**
+     * The title typed in for this document, or its file name if there's none.
+     */
+    public function displayTitle(): string
+    {
+        return $this->title ?? pathinfo($this->original_name, PATHINFO_FILENAME);
+    }
+
+    /**
+     * Who approved the current version. A super admin's own uploads need nobody else.
+     */
+    public function approvedByName(): ?string
+    {
+        $uploader = $this->versionUploader ?? $this->user;
+
+        return $this->approver?->name ?? ($this->isApproved() && $uploader?->isSuperAdmin() ? $uploader->name : null);
+    }
+
+    /**
+     * When this document has to be looked at again: the folder's review period after it was
+     * approved or last reviewed, whichever is later. Null if it doesn't need reviewing.
+     */
+    public function reviewDueAt(): ?Carbon
+    {
+        $months = $this->isApproved() && ! $this->isObsolete() ? $this->folder?->reviewMonths() : null;
+
+        if ($months === null) {
+            return null;
+        }
+
+        $since = $this->last_reviewed_at?->gt($this->inUseSince()) ? $this->last_reviewed_at->copy() : $this->inUseSince();
+
+        return $since->addMonthsNoOverflow($months)->startOfDay();
+    }
+
+    public function isReviewOverdue(): bool
+    {
+        return (bool) $this->reviewDueAt()?->lt(today());
+    }
+
+    /**
+     * Due within the notice period, but not overdue.
+     */
+    public function isReviewDueSoon(): bool
+    {
+        return (bool) $this->reviewDueAt()?->betweenIncluded(today(), today()->addDays(self::REVIEW_NOTICE_DAYS));
     }
 
     /**
@@ -279,8 +422,13 @@ class Document extends Model
      */
     public function previewKind(): ?string
     {
-        $mime = $this->mime_type ?? '';
-        $extension = Str::lower(pathinfo($this->original_name, PATHINFO_EXTENSION));
+        return self::previewKindOf($this->mime_type, $this->original_name);
+    }
+
+    public static function previewKindOf(?string $mime, string $name): ?string
+    {
+        $mime ??= '';
+        $extension = Str::lower(pathinfo($name, PATHINFO_EXTENSION));
 
         return match (true) {
             str_starts_with($mime, 'image/') => 'image',
@@ -299,12 +447,16 @@ class Document extends Model
     /**
      * Server-extracted plain text for kinds the browser can't render directly.
      * Formatting is not preserved for docx — this is a text-only extraction.
+     *
+     * @param  DocumentVersion|null  $version  Another version, instead of the current one.
      */
-    public function previewText(): ?string
+    public function previewText(?DocumentVersion $version = null): ?string
     {
-        return match ($this->previewKind()) {
-            'text' => $this->readTextPreview(),
-            'docx' => $this->extractDocxText(),
+        $file = $version ?? $this;
+
+        return match ($file->previewKind()) {
+            'text' => $this->readTextPreview($file->path),
+            'docx' => $this->extractDocxText($file->path),
             default => null,
         };
     }
@@ -324,24 +476,24 @@ class Document extends Model
         };
     }
 
-    protected function readTextPreview(): ?string
+    protected function readTextPreview(string $path): ?string
     {
-        if (! Storage::disk('local')->exists($this->path)) {
+        if (! Storage::disk('local')->exists($path)) {
             return null;
         }
 
-        return Str::limit(Storage::disk('local')->get($this->path), 200000, "\n\n… (truncated — download the file to see the rest)");
+        return Str::limit(Storage::disk('local')->get($path), 200000, "\n\n… (truncated — download the file to see the rest)");
     }
 
-    protected function extractDocxText(): ?string
+    protected function extractDocxText(string $path): ?string
     {
-        if (! Storage::disk('local')->exists($this->path)) {
+        if (! Storage::disk('local')->exists($path)) {
             return null;
         }
 
         $zip = new ZipArchive;
 
-        if ($zip->open(Storage::disk('local')->path($this->path)) !== true) {
+        if ($zip->open(Storage::disk('local')->path($path)) !== true) {
             return null;
         }
 

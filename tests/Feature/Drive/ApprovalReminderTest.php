@@ -14,11 +14,12 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class ApprovalReminderTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -30,7 +31,7 @@ class ApprovalReminderTest extends TestCase
 
     public function test_approvers_get_one_reminder_for_everything_that_waited_two_days_and_again_two_days_later(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $owner = User::factory()->create();
         Document::factory()->count(2)->for($owner)->create(['created_at' => now()->subHours(50)]);
         Document::factory()->for($owner)->create(['created_at' => now()->subHours(40)]);
@@ -54,12 +55,12 @@ class ApprovalReminderTest extends TestCase
 
     public function test_a_new_version_is_timed_from_when_it_was_submitted(): void
     {
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $owner = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['original_name' => 'a.txt', 'status' => Document::STATUS_APPROVED, 'created_at' => now()->subYear()]);
 
         Livewire::actingAs($owner)->test(DriveIndex::class)->call('openNewVersion', $document->id)
-            ->set('newVersionFile', UploadedFile::fake()->createWithContent('b.txt', 'x'))->call('saveNewVersion')->assertHasNoErrors();
+            ->set('newVersionFile', UploadedFile::fake()->createWithContent('b.pdf', '%PDF-1.4 x'))->call('saveNewVersion')->assertHasNoErrors();
 
         $this->artisan('app:remind-approvers');
         Notification::assertNotSentTo($manager, ApprovalReminder::class);
@@ -71,9 +72,9 @@ class ApprovalReminderTest extends TestCase
 
     public function test_only_people_who_can_approve_that_folder_are_reminded_including_their_delegate(): void
     {
-        $approver = User::factory()->manager()->create();
+        $approver = User::factory()->approver()->create();
         $delegate = User::factory()->create();
-        $otherManager = User::factory()->manager()->create();
+        $otherManager = User::factory()->approver()->create();
         $folder = Folder::factory()->create();
         FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $approver->id, 'access' => 'approver']);
         ApprovalDelegation::create(['delegator_id' => $approver->id, 'delegate_id' => $delegate->id]);

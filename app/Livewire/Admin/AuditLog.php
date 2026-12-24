@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Gate;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Component;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 #[Layout('layouts.app')]
 class AuditLog extends Component
@@ -77,7 +78,7 @@ class AuditLog extends Component
         return User::query()->orderBy('name')->get();
     }
 
-    public function exportCsv(): \Symfony\Component\HttpFoundation\StreamedResponse
+    public function exportCsv(): StreamedResponse
     {
         $entries = $this->entries;
 
@@ -105,12 +106,12 @@ class AuditLog extends Component
             'type' => 'file',
             'badge' => $activity->label(),
             'color' => match ($activity->action) {
-                'uploaded' => 'green',
-                'deleted' => 'red',
+                'uploaded', 'reviewed' => 'green',
+                'deleted', 'made_obsolete' => 'red',
                 'versioned' => 'amber',
                 default => 'primary',
             },
-            'summary' => "{$activity->document_name} — {$activity->label()} in ".($activity->folder?->name ?? 'Drive root'),
+            'summary' => "{$activity->document_name} — {$activity->label()} in ".($activity->folder?->name ?? 'Drive root').($activity->note ? " ({$activity->note})" : ''),
             'actor_id' => $activity->user_id,
             'actor_name' => $activity->user->name ?? 'Deleted user',
             'created_at' => $activity->created_at,
@@ -140,7 +141,7 @@ class AuditLog extends Component
             'type' => 'approval',
             'badge' => ucfirst($review->decision),
             'color' => $review->isApproved() ? 'green' : 'red',
-            'summary' => $review->document_name.($review->version_number > 1 ? " (version {$review->version_number})" : '')." — {$review->reviewer?->name} ".$review->decision." ".($review->uploader?->name ? "{$review->uploader->name}'s upload" : 'an upload'),
+            'summary' => $review->document_name.($review->version_number > 1 ? " (version {$review->version_label})" : '')." — {$review->reviewer?->name} ".$review->decision.' '.($review->uploader?->name ? "{$review->uploader->name}'s upload" : 'an upload'),
             'actor_id' => $review->reviewer_id,
             'actor_name' => $review->reviewer->name ?? 'Deleted user',
             'created_at' => $review->created_at,

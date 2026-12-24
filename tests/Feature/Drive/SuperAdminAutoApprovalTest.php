@@ -5,17 +5,17 @@ namespace Tests\Feature\Drive;
 use App\Livewire\Drive\Index as DriveIndex;
 use App\Models\Document;
 use App\Models\User;
-use App\Notifications\DocumentPendingApproval;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class SuperAdminAutoApprovalTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -29,10 +29,10 @@ class SuperAdminAutoApprovalTest extends TestCase
         Notification::fake();
 
         $superadmin = User::factory()->superadmin()->create();
-        $file = UploadedFile::fake()->create('policy.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('policy.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($superadmin)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$file])
             ->call('uploadFiles')
             ->assertHasNoErrors();
@@ -45,11 +45,11 @@ class SuperAdminAutoApprovalTest extends TestCase
 
     public function test_a_regular_managers_upload_still_requires_approval(): void
     {
-        $manager = User::factory()->manager()->create();
-        $file = UploadedFile::fake()->create('policy.pdf', 100, 'application/pdf');
+        $manager = User::factory()->approver()->create();
+        $file = UploadedFile::fake()->createWithContent('policy.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($manager)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$file])
             ->call('uploadFiles')
             ->assertHasNoErrors();
@@ -64,17 +64,17 @@ class SuperAdminAutoApprovalTest extends TestCase
         Notification::fake();
 
         $superadmin = User::factory()->superadmin()->create();
-        $original = UploadedFile::fake()->create('policy.pdf', 100, 'application/pdf');
+        $original = UploadedFile::fake()->createWithContent('policy.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($superadmin)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$original])
             ->call('uploadFiles');
 
-        $newVersion = UploadedFile::fake()->create('policy.pdf', 150, 'application/pdf');
+        $newVersion = UploadedFile::fake()->createWithContent('policy.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($superadmin)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$newVersion])
             ->call('uploadFiles')
             ->assertHasNoErrors();
@@ -88,10 +88,10 @@ class SuperAdminAutoApprovalTest extends TestCase
     public function test_an_admins_upload_still_requires_approval_since_superadmin_alone_is_exempt(): void
     {
         $admin = User::factory()->admin()->create();
-        $file = UploadedFile::fake()->create('policy.pdf', 100, 'application/pdf');
+        $file = UploadedFile::fake()->createWithContent('policy.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($admin)
-            ->test(DriveIndex::class)
+            ->test(DriveIndex::class, ['folderId' => $this->sharedFolder()->id])
             ->set('uploads', [$file])
             ->call('uploadFiles')
             ->assertHasNoErrors();

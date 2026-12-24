@@ -3,7 +3,6 @@
 namespace Tests\Feature\Admin;
 
 use App\Livewire\Admin\AuditLog;
-use App\Models\Document;
 use App\Models\DocumentActivity;
 use App\Models\DocumentReview;
 use App\Models\Folder;
@@ -13,15 +12,16 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 use Livewire\Volt\Volt;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class AuditLogTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_only_admins_can_view_the_audit_log(): void
     {
-        $staff = User::factory()->staff()->create();
+        $staff = User::factory()->create();
         $admin = User::factory()->admin()->create();
 
         Livewire::actingAs($staff)->test(AuditLog::class)->assertForbidden();

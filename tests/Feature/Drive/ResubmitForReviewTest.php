@@ -10,18 +10,19 @@ use App\Notifications\DocumentPendingApproval;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class ResubmitForReviewTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_the_owner_can_resubmit_a_rejected_document(): void
     {
         Notification::fake();
 
         $owner = User::factory()->create();
-        $manager = User::factory()->manager()->create();
+        $manager = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create([
             'status' => Document::STATUS_REJECTED,
             'approved_by' => $manager->id,

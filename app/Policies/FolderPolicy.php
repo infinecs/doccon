@@ -16,11 +16,38 @@ class FolderPolicy
     }
 
     /**
+     * Admins, and the owner while they're in the folder's team. A folder without a team
+     * stays its owner's, so they can still tidy it away.
+     */
+    protected function owns(User $user, Folder $folder): bool
+    {
+        return $user->isAdmin()
+            || ($user->id === $folder->user_id && ($folder->teamFolder() === null || $folder->isInTeamOf($user)));
+    }
+
+    /**
      * Determine whether the user can manage the folder's access list.
      */
     public function manage(User $user, Folder $folder): bool
     {
-        return $user->isAdmin() || $user->id === $folder->user_id;
+        return $this->owns($user, $folder);
+    }
+
+    /**
+     * Determine whether the user can choose which team the folder belongs to.
+     */
+    public function assignTeam(User $user, Folder $folder): bool
+    {
+        return $user->isAdmin() && $folder->parent_id === null;
+    }
+
+    /**
+     * Determine whether the user can set how often the documents in the folder are
+     * reviewed: whoever approves them.
+     */
+    public function setReviewPeriod(User $user, Folder $folder): bool
+    {
+        return $folder->userCanApprove($user);
     }
 
     /**
@@ -36,7 +63,7 @@ class FolderPolicy
      */
     public function delete(User $user, Folder $folder): bool
     {
-        return $user->isAdmin() || $user->id === $folder->user_id;
+        return $this->owns($user, $folder);
     }
 
     /**
@@ -44,7 +71,7 @@ class FolderPolicy
      */
     public function download(User $user, Folder $folder): bool
     {
-        return $folder->userHasAccess($user);
+        return $folder->userCanDownload($user);
     }
 
     /**
@@ -56,11 +83,13 @@ class FolderPolicy
     }
 
     /**
-     * Determine whether the user can create or revoke public share links for the folder.
+     * Determine whether the user can create or revoke public share links for the folder:
+     * admins, and approvers in their own teams.
      */
     public function share(User $user, Folder $folder): bool
     {
-        return $user->isAdmin() || $user->id === $folder->user_id;
+        return $user->isAdmin()
+            || ($user->isApprover() && $folder->isInTeamOf($user) && $folder->userHasAccess($user));
     }
 
     /**
@@ -68,7 +97,7 @@ class FolderPolicy
      */
     public function organize(User $user, Folder $folder): bool
     {
-        return $user->isAdmin() || $user->id === $folder->user_id;
+        return $this->owns($user, $folder);
     }
 
     /**
@@ -78,6 +107,6 @@ class FolderPolicy
     public function duplicate(User $user, Folder $folder): bool
     {
         return $this->organize($user, $folder)
-            && (! $folder->parent || $folder->parent->userCanEdit($user));
+            && ($folder->parent ? $folder->parent->userCanEdit($user) : ($user->isAdmin() || $folder->isInTeamOf($user)));
     }
 }

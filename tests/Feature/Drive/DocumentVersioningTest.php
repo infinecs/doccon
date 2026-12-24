@@ -3,20 +3,23 @@
 namespace Tests\Feature\Drive;
 
 use App\Livewire\Drive\Index as DriveIndex;
+use App\Livewire\Drive\Trash;
 use App\Models\Document;
 use App\Models\DocumentActivity;
 use App\Models\DocumentVersion;
 use App\Models\Folder;
+use App\Models\FolderPermission;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class DocumentVersioningTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -30,7 +33,7 @@ class DocumentVersioningTest extends TestCase
         $user = User::factory()->create();
         $folder = Folder::factory()->for($user)->create();
 
-        $original = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+        $original = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -42,7 +45,7 @@ class DocumentVersioningTest extends TestCase
         $originalPath = $document->path;
         $document->update(['status' => Document::STATUS_APPROVED]);
 
-        $newVersion = UploadedFile::fake()->create('report.pdf', 200, 'application/pdf');
+        $newVersion = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($user)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -112,10 +115,10 @@ class DocumentVersioningTest extends TestCase
         $owner = User::factory()->create();
         $viewer = User::factory()->create();
         $folder = Folder::factory()->for($owner)->create();
-        \App\Models\FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $viewer->id, 'access' => 'viewer']);
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $viewer->id, 'access' => 'viewer']);
         Document::factory()->for($owner)->create(['folder_id' => $folder->id, 'original_name' => 'report.pdf']);
 
-        $upload = UploadedFile::fake()->create('report.pdf', 100, 'application/pdf');
+        $upload = UploadedFile::fake()->createWithContent('report.pdf', '%PDF-1.4 test');
 
         Livewire::actingAs($viewer)
             ->test(DriveIndex::class, ['folderId' => $folder->id])
@@ -143,7 +146,7 @@ class DocumentVersioningTest extends TestCase
         $document->delete();
 
         Livewire::actingAs($user)
-            ->test(\App\Livewire\Drive\Trash::class)
+            ->test(Trash::class)
             ->call('permanentlyDeleteDocument', $document->id)
             ->assertHasNoErrors();
 
@@ -162,9 +165,10 @@ class DocumentVersioningTest extends TestCase
             ->test(DriveIndex::class)
             ->assertSee('Add new version')
             ->call('openNewVersion', $document->id)
-            ->assertSee('becomes version 2')
+            ->assertSee('becomes V1.1')
+            ->assertSee('becomes V2')
             ->assertSee('Everyone keeps using version 1 until the new one is approved')
-            ->set('newVersionFile', UploadedFile::fake()->create('procedure final rev 01.PDF', 200, 'application/pdf'))
+            ->set('newVersionFile', UploadedFile::fake()->createWithContent('procedure final rev 01.PDF', '%PDF-1.4 test'))
             ->call('saveNewVersion')
             ->assertHasNoErrors()
             ->assertSet('newVersionDocumentId', null);
@@ -185,7 +189,7 @@ class DocumentVersioningTest extends TestCase
         Livewire::actingAs($superadmin)
             ->test(DriveIndex::class)
             ->call('openNewVersion', $document->id)
-            ->set('newVersionFile', UploadedFile::fake()->create('new.pdf', 10, 'application/pdf'))
+            ->set('newVersionFile', UploadedFile::fake()->createWithContent('new.pdf', '%PDF-1.4 test'))
             ->call('saveNewVersion')
             ->assertHasNoErrors();
 
@@ -193,7 +197,7 @@ class DocumentVersioningTest extends TestCase
         $this->assertTrue($document->fresh()->isApproved());
     }
 
-    public function test_a_new_version_must_be_chosen_and_be_the_same_file_type(): void
+    public function test_a_new_version_must_be_chosen_and_be_a_pdf(): void
     {
         $owner = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['original_name' => 'Procedure.docx']);
@@ -203,10 +207,10 @@ class DocumentVersioningTest extends TestCase
             ->call('openNewVersion', $document->id)
             ->call('saveNewVersion')
             ->assertHasErrors('newVersionFile')
-            ->set('newVersionFile', UploadedFile::fake()->create('Procedure.pdf', 10, 'application/pdf'))
+            ->set('newVersionFile', UploadedFile::fake()->createWithContent('Procedure.docx', 'x'))
             ->call('saveNewVersion')
             ->assertHasErrors('newVersionFile')
-            ->assertSee('must also be a .docx file');
+            ->assertSee('Save it as a PDF first');
 
         $this->assertSame(1, $document->fresh()->current_version);
         $this->assertDatabaseCount('document_versions', 0);

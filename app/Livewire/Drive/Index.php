@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Drive;
 
+use App\Livewire\Drive\Concerns\ManagesDocumentControl;
 use App\Livewire\Drive\Concerns\ManagesReadConfirmations;
 use App\Models\Document;
 use App\Models\DocumentAccess;
@@ -19,25 +20,32 @@ use App\Models\Team;
 use App\Models\User;
 use App\Notifications\DocumentCommented;
 use App\Notifications\FolderAccessGranted;
+use App\Rules\PdfFile;
 use App\Services\ContentIndexer;
+use App\Services\ControlledCopies;
 use App\Services\DocumentVersioning;
+use App\Services\DocumentZip;
+use App\Services\PdfStamper;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Url;
 use Livewire\Component;
 use Livewire\Features\SupportFileUploads\TemporaryUploadedFile;
 use Livewire\WithFileUploads;
-use ZipArchive;
 
 #[Layout('layouts.app')]
 class Index extends Component
 {
-    use ManagesReadConfirmations, WithFileUploads;
+    use ManagesDocumentControl, ManagesReadConfirmations, WithFileUploads;
+
+    /** How often a folder's documents can be set to be reviewed, in months. */
+    public const REVIEW_PERIODS = [3 => '3 months', 6 => '6 months', 12 => 'year', 18 => '18 months', 24 => '2 years', 36 => '3 years', 60 => '5 years'];
 
     public const FOLDER_COLORS = ['red', 'orange', 'amber', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'];
 
@@ -51,9 +59,20 @@ class Index extends Component
 
     public string $newFolderName = '';
 
+    /** Which team a new top-level folder belongs to. */
+    public string $newFolderTeamId = '';
+
+    /** The team of the folder whose access window is open. */
+    public string $managingFolderTeamId = '';
+
     public bool $showUploadModal = false;
 
     public ?int $managingFolderId = null;
+
+    public ?int $reviewPeriodFolderId = null;
+
+    /** Months, "0" for no review dates, or empty to follow the parent folder. */
+    public string $reviewPeriod = '';
 
     public ?int $folderDetailsId = null;
 
@@ -63,6 +82,15 @@ class Index extends Component
 
     /** @var TemporaryUploadedFile|null */
     public $newVersionFile = null;
+
+    public string $newVersionChangeType = DocumentVersion::CHANGE_MINOR;
+
+    public string $newVersionNotes = '';
+
+    /** For uploads that share a name with a file already in the folder, which become versions of it. */
+    public string $uploadChangeType = DocumentVersion::CHANGE_MINOR;
+
+    public string $uploadNotes = '';
 
     public ?int $previewDocumentId = null;
 
@@ -121,7 +149,7 @@ class Index extends Component
     public string $folderPickerSearch = '';
 
     /** @var array<int, string> */
-    public array $duplicateWarnings = [];
+    public array $uploadWarnings = [];
 
     public ?string $renamingKey = null;
 
@@ -162,6 +190,30 @@ class Index extends Component
         return $this->folderId ? Folder::find($this->folderId) : null;
     }
 
+    /**
+     * Drive's top level belongs to no team, so only admins upload there.
+     */
+    #[Computed]
+    public function canUploadHere(): bool
+    {
+        return $this->currentFolder ? $this->currentFolder->userCanEdit(Auth::user()) : Auth::user()->isAdmin();
+    }
+
+    #[Computed]
+    public function canCreateFolderHere(): bool
+    {
+        return $this->canUploadHere || (! $this->currentFolder && $this->folderTeams->isNotEmpty());
+    }
+
+    /**
+     * The teams this person can make a top-level folder for.
+     */
+    #[Computed]
+    public function folderTeams()
+    {
+        return Auth::user()->isAdmin() ? $this->allTeams : Auth::user()->teams()->orderBy('name')->get();
+    }
+
     #[Computed]
     public function breadcrumbs(): array
     {
@@ -184,9 +236,10 @@ class Index extends Component
             ->when($this->isSearching, fn ($query) => $query->where('name', 'like', '%'.$term.'%'))
             ->when(! $this->isSearching, fn ($query) => $query->where('parent_id', $this->folderId))
             ->orderBy('name')
-            ->withCount('documents', 'children')
+            ->withCount(['documents' => fn ($query) => $query->notObsolete(), 'children'])
             ->with([
                 'user',
+                'team',
                 'flags' => fn ($query) => $query->where('user_id', $user->id),
                 ...($this->isSearching ? ['parent'] : []),
             ])
@@ -203,10 +256,11 @@ class Index extends Component
         $term = trim($this->search);
 
         if (! $this->isSearching) {
-            $canApprove = $this->currentFolder ? $this->currentFolder->userCanApprove($user) : $user->canApprove();
+            $canApprove = $this->currentFolder ? $this->currentFolder->userCanApprove($user) : $user->canApproveOutsideFolders();
 
             return Document::query()
                 ->withoutContent()
+                ->notObsolete()
                 ->where('folder_id', $this->folderId)
                 ->when(! $canApprove, function ($query) use ($user) {
                     $query->where(function ($query) use ($user) {
@@ -223,8 +277,9 @@ class Index extends Component
         }
 
         return Document::query()
+            ->notObsolete()
             ->where(function ($query) use ($term) {
-                $query->where('original_name', 'like', '%'.$term.'%')
+                $query->namedLike($term)
                     ->orWhere('content', 'like', '%'.$term.'%');
             })
             ->when($this->tagFilter !== '', fn ($query) => $query->whereHas('tags', fn ($query) => $query->where('tags.id', $this->tagFilter)))
@@ -238,7 +293,7 @@ class Index extends Component
                     return false;
                 }
 
-                $canApprove = $document->folder ? $document->folder->userCanApprove($user) : $user->canApprove();
+                $canApprove = $document->folder ? $document->folder->userCanApprove($user) : $user->canApproveOutsideFolders();
 
                 return $canApprove || $document->isApproved() || $document->user_id === $user->id;
             })
@@ -280,7 +335,7 @@ class Index extends Component
 
             $matchedInContent = $this->isSearching
                 && $searchTerm !== ''
-                && stripos($document->original_name, $searchTerm) === false
+                && stripos("{$document->original_name}\n{$document->title}\n{$document->code}", $searchTerm) === false
                 && $document->content !== null
                 && stripos($document->content, $searchTerm) !== false;
 
@@ -331,24 +386,30 @@ class Index extends Component
 
             if ($model instanceof Folder) {
                 return [$item['key'] => $details + [
-                    'subtitle' => "{$model->children_count} folders · {$model->documents_count} files",
+                    'subtitle' => ($model->parent_id === null ? ($model->team->name ?? 'No team').' · ' : '')."{$model->children_count} folders · {$model->documents_count} files",
                     'url' => route('drive.index', ['folder' => $model->id]),
                     'color' => $model->color,
-                    'can' => $allowed(['manage', 'share', 'organize', 'duplicate', 'delete'], $model),
+                    'can' => $allowed(['download', 'manage', 'setReviewPeriod', 'share', 'organize', 'duplicate', 'delete'], $model),
                 ]];
             }
 
-            $can = $allowed(['addVersion', 'share', 'organize', 'requestReading', 'duplicate', 'delete'], $model);
+            $can = $allowed(['download', 'tag', 'addVersion', 'share', 'organize', 'requestReading', 'duplicate', 'delete', 'editDetails', 'makeObsolete'], $model);
 
-            if ($model->isRejected() && ($model->user_id === $user->id || $user->isAdmin())) {
+            if ($model->isRejected() && in_array('organize', $can, true)) {
                 $can[] = 'resubmit';
             }
 
+            if ($model->reviewDueAt() && $user->can('completeReview', $model)) {
+                $can[] = 'completeReview';
+            }
+
             return [$item['key'] => $details + [
-                'subtitle' => "Version {$model->current_version} · ".($model->size >= 1024 * 1024
+                'subtitle' => "Version {$model->version_label} · ".($model->size >= 1024 * 1024
                     ? number_format($model->size / 1024 / 1024, 1).' MB'
                     : number_format($model->size / 1024, 1).' KB'),
-                'url' => route('documents.download', $model),
+                'url' => in_array('download', $can, true)
+                    ? route('documents.download', $model)
+                    : route('drive.index', $model->folder_id ? ['folder' => $model->folder_id] : []),
                 'extension' => Str::lower(pathinfo($model->original_name, PATHINFO_EXTENSION)),
                 'previewable' => $model->isPreviewable(),
                 'comments' => $model->comments_count,
@@ -389,7 +450,7 @@ class Index extends Component
     {
         return $this->folderDetailsId
             ? Folder::with(['user', 'parent', 'permissions.user', 'permissions.team'])
-                ->withCount('documents', 'children')
+                ->withCount(['documents' => fn ($query) => $query->notObsolete(), 'children'])
                 ->find($this->folderDetailsId)
             : null;
     }
@@ -428,6 +489,21 @@ class Index extends Component
     public function newVersionDocument(): ?Document
     {
         return $this->newVersionDocumentId ? Document::find($this->newVersionDocumentId) : null;
+    }
+
+    /**
+     * Files already in this folder that the chosen uploads would add a version to.
+     */
+    #[Computed]
+    public function uploadReplacements()
+    {
+        $names = collect($this->uploads)->map(fn (TemporaryUploadedFile $upload) => $upload->getClientOriginalName());
+
+        return $names->isEmpty()
+            ? collect()
+            : Document::withoutContent()->notObsolete()->where('folder_id', $this->folderId)->whereIn('original_name', $names)->get()
+                ->filter(fn (Document $document) => Gate::allows('organize', $document))
+                ->values();
     }
 
     #[Computed]
@@ -691,14 +767,23 @@ class Index extends Component
 
     public function createFolder(): void
     {
-        if ($this->currentFolder) {
-            Gate::authorize('contribute', $this->currentFolder);
+        $topLevel = $this->folderId === null;
+        $isAdmin = Auth::user()->isAdmin();
+
+        if ($topLevel) {
+            abort_unless($this->canCreateFolderHere, 403);
+
+            if (! $isAdmin && $this->folderTeams->count() === 1) {
+                $this->newFolderTeamId = (string) $this->folderTeams->first()->id;
+            }
+        } else {
+            $this->authorizeDestination($this->folderId);
         }
 
         $data = $this->validate([
             'newFolderName' => ['required', 'string', 'max:255'],
-        ]);
-
+            'newFolderTeamId' => $topLevel ? [$isAdmin ? 'nullable' : 'required', Rule::in($this->folderTeams->pluck('id'))] : [],
+        ], ['newFolderTeamId.*' => 'Choose one of your teams.']);
         if (Folder::where('parent_id', $this->folderId)->where('name', $data['newFolderName'])->exists()) {
             $this->addError('newFolderName', 'A folder with this name already exists here.');
 
@@ -707,11 +792,12 @@ class Index extends Component
 
         Folder::create([
             'parent_id' => $this->folderId,
+            'team_id' => $topLevel ? ($data['newFolderTeamId'] ?: null) : null,
             'user_id' => Auth::id(),
             'name' => $data['newFolderName'],
         ]);
 
-        $this->reset('newFolderName', 'showNewFolderModal');
+        $this->reset('newFolderName', 'newFolderTeamId', 'showNewFolderModal');
         unset($this->folders, $this->items);
     }
 
@@ -722,7 +808,9 @@ class Index extends Component
         Gate::authorize('delete', $folder);
 
         if ($folder->documents_count > 0 || $folder->children_count > 0) {
-            $this->addError('folder', 'Only empty folders can be deleted.');
+            $this->addError('folder', $folder->children_count === 0 && ! $folder->documents()->notObsolete()->exists()
+                ? 'This folder still holds obsolete documents, which are kept on record. See them in the Document list.'
+                : 'Only empty folders can be deleted.');
 
             return;
         }
@@ -797,16 +885,7 @@ class Index extends Component
         abort_if(count($this->selected) === 0, 400);
 
         $user = Auth::user();
-        $zipPath = storage_path('app/tmp/'.Str::uuid().'.zip');
-
-        if (! is_dir(dirname($zipPath))) {
-            mkdir(dirname($zipPath), 0755, true);
-        }
-
-        $zip = new ZipArchive;
-        $openResult = $zip->open($zipPath, ZipArchive::CREATE);
-        abort_unless($openResult === true, 500, "Could not create zip archive (error code {$openResult}).");
-
+        $zip = new DocumentZip(ControlledCopies::readerName($user));
         $usedNames = [];
         $added = 0;
 
@@ -825,27 +904,22 @@ class Index extends Component
             } else {
                 $document = Document::find($id);
 
-                if (! $document || ! Gate::allows('view', $document) || ! Storage::disk('local')->exists($document->path)) {
+                if (! $document || ! Gate::allows('download', $document) || ! Storage::disk('local')->exists($document->path)) {
                     continue;
                 }
 
-                $zip->addFile(Storage::disk('local')->path($document->path), $this->uniqueZipEntryName($usedNames, $document->original_name));
+                $zip->addDocument($document, $this->uniqueZipEntryName($usedNames, $document->original_name));
                 $added++;
             }
         }
 
-        $zip->close();
-
-        if ($added === 0) {
-            @unlink($zipPath);
-            abort(403, "You don't have permission to download the selected item(s).");
-        }
+        abort_if($added === 0, 403, "You don't have permission to download the selected item(s).");
 
         $zipName = count($this->selected) === 1
             ? ($usedNames[0] ?? 'download').'.zip'
             : 'drive-export-'.now()->format('Y-m-d').'.zip';
 
-        return response()->download($zipPath, $zipName)->deleteFileAfterSend(true);
+        return $zip->download($zipName);
     }
 
     /**
@@ -874,32 +948,21 @@ class Index extends Component
         $folder = Folder::findOrFail($id);
         Gate::authorize('download', $folder);
 
-        $zipPath = storage_path('app/tmp/'.Str::uuid().'.zip');
-
-        if (! is_dir(dirname($zipPath))) {
-            mkdir(dirname($zipPath), 0755, true);
-        }
-
-        $zip = new ZipArchive;
-        $openResult = $zip->open($zipPath, ZipArchive::CREATE);
-        abort_unless($openResult === true, 500, "Could not create zip archive (error code {$openResult}).");
-
+        $zip = new DocumentZip(ControlledCopies::readerName(Auth::user()));
         $this->addFolderToZip($zip, $folder, $folder->name, Auth::user());
 
-        $closeResult = $zip->close();
-        abort_unless($closeResult, 500, 'Could not finalize zip archive.');
-        abort_unless(file_exists($zipPath), 500, "Zip archive was not written to {$zipPath}.");
-
-        return response()->download($zipPath, $folder->name.'.zip')->deleteFileAfterSend(true);
+        return $zip->download($folder->name.'.zip');
     }
 
-    protected function addFolderToZip(ZipArchive $zip, Folder $folder, string $path, User $user): void
+    protected function addFolderToZip(DocumentZip $zip, Folder $folder, string $path, User $user): void
     {
-        $zip->addEmptyDir($path);
+        $zip->addFolder($path);
 
         $canApprove = $folder->userCanApprove($user);
 
         $documents = Document::query()
+            ->withoutContent()
+            ->notObsolete()
             ->where('folder_id', $folder->id)
             ->when(! $canApprove, fn ($query) => $query->where(function ($query) use ($user) {
                 $query->where('status', Document::STATUS_APPROVED)->orWhere('user_id', $user->id);
@@ -907,8 +970,10 @@ class Index extends Component
             ->get();
 
         foreach ($documents as $document) {
-            if (Storage::disk('local')->exists($document->path)) {
-                $zip->addFile(Storage::disk('local')->path($document->path), $path.'/'.$document->original_name);
+            $document->setRelation('folder', $folder);
+
+            if (Gate::forUser($user)->allows('download', $document)) {
+                $zip->addDocument($document, $path.'/'.$document->original_name);
             }
         }
 
@@ -958,7 +1023,7 @@ class Index extends Component
     {
         [$type, $id] = explode('-', $key, 2);
         $model = $type === 'folder' ? Folder::findOrFail($id) : Document::findOrFail($id);
-        Gate::authorize($type === 'folder' ? 'download' : 'view', $model);
+        Gate::authorize('download', $model);
 
         $this->organizingKey = $key;
         $this->destinationFolderId = null;
@@ -1046,7 +1111,7 @@ class Index extends Component
                 return false;
             }
 
-            $folder->update(['parent_id' => $destinationFolderId]);
+            $folder->moveTo($destinationFolderId);
         } else {
             $document = Document::findOrFail($id);
 
@@ -1068,17 +1133,25 @@ class Index extends Component
 
     /**
      * Putting something into a folder needs edit access to it, however it gets there.
-     * Drive's root is open to everyone.
+     * Drive's top level is for admins.
      */
     protected function authorizeDestination(?int $folderId): void
     {
         if ($folderId !== null) {
             Gate::authorize('contribute', Folder::findOrFail($folderId));
+        } else {
+            abort_unless(Auth::user()->isAdmin(), 403);
         }
     }
 
     public function confirmMove(): void
     {
+        if ($this->destinationFolderId === null && ! Auth::user()->isAdmin()) {
+            $this->addError('destinationFolderId', 'Choose a folder.');
+
+            return;
+        }
+
         [$type, $id] = explode('-', $this->organizingKey, 2);
         $destinationId = $this->destinationFolderId;
         $this->authorizeDestination($destinationId);
@@ -1101,7 +1174,7 @@ class Index extends Component
                 return;
             }
 
-            $folder->update(['parent_id' => $destinationId]);
+            $folder->moveTo($destinationId);
         } else {
             $document = Document::findOrFail($id);
             Gate::authorize('organize', $document);
@@ -1115,6 +1188,12 @@ class Index extends Component
 
     public function confirmCopy(): void
     {
+        if ($this->destinationFolderId === null && ! Auth::user()->isAdmin()) {
+            $this->addError('destinationFolderId', 'Choose a folder.');
+
+            return;
+        }
+
         [$type, $id] = explode('-', $this->organizingKey, 2);
         $user = Auth::user();
         $this->authorizeDestination($this->destinationFolderId);
@@ -1126,7 +1205,8 @@ class Index extends Component
             $this->duplicateFolderTree($folder, $this->destinationFolderId, $user);
         } else {
             $document = Document::findOrFail($id);
-            Gate::authorize('view', $document);
+            Gate::authorize('download', $document);
+            abort_if($document->isObsolete(), 403);
 
             $this->copyDocumentRecord($document, $this->destinationFolderId, $this->uniqueDocumentName($document->original_name, $this->destinationFolderId), $user);
         }
@@ -1208,14 +1288,15 @@ class Index extends Component
 
         $copy = Folder::create([
             'parent_id' => $destinationParentId,
+            'team_id' => $destinationParentId === null ? $source->teamFolder()?->team_id : null,
             'user_id' => $user->id,
             'name' => $this->uniqueFolderName($source->name, $destinationParentId),
             'color' => $source->color,
         ]);
 
-        // Only copy what this person can already open: the copy belongs to them.
-        foreach ($source->documents as $document) {
-            if (Gate::forUser($user)->allows('view', $document)) {
+        // Only copy what this person can already download: the copy belongs to them.
+        foreach ($source->documents()->notObsolete()->get() as $document) {
+            if (Gate::forUser($user)->allows('download', $document)) {
                 $this->copyDocumentRecord($document, $copy->id, $document->original_name, $user);
             }
         }
@@ -1275,23 +1356,32 @@ class Index extends Component
 
     public function uploadFiles(): void
     {
-        if ($this->currentFolder) {
-            Gate::authorize('contribute', $this->currentFolder);
+        $this->authorizeDestination($this->folderId);
+
+        try {
+            $this->validate([
+                'uploads.*' => ['required', 'file', 'max:51200', new PdfFile],
+                ...$this->changeRules('uploadChangeType', 'uploadNotes'),
+            ], attributes: ['uploadChangeType' => 'kind of change', 'uploadNotes' => 'comment']);
+        } catch (ValidationException $exception) {
+            if (! $this->showUploadModal) {
+                // Dropped on the page: the next drop shouldn't bring the refused files along.
+                $this->reset('uploads');
+            }
+
+            throw $exception;
         }
 
-        $this->validate([
-            'uploads.*' => ['required', 'file', 'max:51200'],
-        ]);
-
-        $this->duplicateWarnings = [];
+        $this->uploadWarnings = [];
 
         foreach ($this->uploads as $upload) {
-            $existing = Document::where('folder_id', $this->folderId)
+            $existing = Document::notObsolete()
+                ->where('folder_id', $this->folderId)
                 ->where('original_name', $upload->getClientOriginalName())
                 ->first();
 
             if ($existing) {
-                $this->addDocumentVersion($existing, $upload);
+                $this->addDocumentVersion($existing, $upload, $this->uploadChangeType, $this->uploadNotes);
 
                 continue;
             }
@@ -1299,7 +1389,7 @@ class Index extends Component
             $hash = hash_file('sha256', $upload->getRealPath());
             $duplicate = $this->findVisibleDuplicate($hash);
 
-            $path = $upload->store('documents', 'local');
+            $path = $this->storePdf($upload);
             $autoApproved = Auth::user()->isSuperAdmin();
 
             $document = Document::create([
@@ -1307,7 +1397,7 @@ class Index extends Component
                 'user_id' => Auth::id(),
                 'original_name' => $upload->getClientOriginalName(),
                 'path' => $path,
-                'mime_type' => $upload->getMimeType(),
+                'mime_type' => 'application/pdf',
                 'size' => $upload->getSize(),
                 'content_hash' => $hash,
                 'status' => $autoApproved ? Document::STATUS_APPROVED : Document::STATUS_PENDING,
@@ -1315,7 +1405,7 @@ class Index extends Component
             ]);
 
             if ($duplicate) {
-                $this->duplicateWarnings[] = "\"{$document->original_name}\" looks identical to \"{$duplicate->original_name}\" (".($duplicate->folder->name ?? 'Drive root').').';
+                $this->uploadWarnings[] = "\"{$document->original_name}\" looks identical to \"{$duplicate->original_name}\" (".($duplicate->folder->name ?? 'Drive root').').';
             }
 
             app(ContentIndexer::class)->indexNewFile($document);
@@ -1333,13 +1423,26 @@ class Index extends Component
             }
         }
 
-        $this->reset('uploads', 'showUploadModal');
+        $this->reset('uploads', 'showUploadModal', 'uploadChangeType', 'uploadNotes');
         unset($this->documents, $this->items);
     }
 
-    public function dismissDuplicateWarnings(): void
+    /**
+     * Published standards are often locked by their publisher. They're still welcome, but
+     * whoever adds one should know that copies of it won't say who took them.
+     */
+    protected function storePdf(TemporaryUploadedFile $upload): string
     {
-        $this->duplicateWarnings = [];
+        if (app(PdfStamper::class)->isEncrypted($upload->getRealPath())) {
+            $this->uploadWarnings[] = "\"{$upload->getClientOriginalName()}\" is a protected PDF, so previews and downloads of it can't be watermarked.";
+        }
+
+        return $upload->storeAs('documents', Str::random(40).'.pdf', 'local');
+    }
+
+    public function dismissUploadWarnings(): void
+    {
+        $this->uploadWarnings = [];
     }
 
     /**
@@ -1348,7 +1451,8 @@ class Index extends Component
      */
     protected function findVisibleDuplicate(string $hash): ?Document
     {
-        return Document::where('content_hash', $hash)
+        return Document::notObsolete()
+            ->where('content_hash', $hash)
             ->with('folder')
             ->latest()
             ->get()
@@ -1359,16 +1463,18 @@ class Index extends Component
      * Uploading a file whose name matches an existing document in the same folder adds a
      * version to it instead of creating a duplicate.
      */
-    protected function addDocumentVersion(Document $document, TemporaryUploadedFile $upload): void
+    protected function addDocumentVersion(Document $document, TemporaryUploadedFile $upload, string $changeType, string $notes): void
     {
         Gate::authorize('organize', $document);
 
         app(DocumentVersioning::class)->submit(
             $document,
-            $upload->store('documents', 'local'),
-            $upload->getMimeType(),
+            $this->storePdf($upload),
+            'application/pdf',
             $upload->getSize(),
             Auth::user(),
+            $changeType,
+            trim($notes) ?: null,
         );
 
         DocumentActivity::create([
@@ -1378,6 +1484,17 @@ class Index extends Component
             'action' => DocumentActivity::ACTION_VERSIONED,
             'user_id' => Auth::id(),
         ]);
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    protected function changeRules(string $typeField, string $notesField): array
+    {
+        return [
+            $typeField => ['required', 'in:'.DocumentVersion::CHANGE_MINOR.','.DocumentVersion::CHANGE_MAJOR],
+            $notesField => ['nullable', 'string', 'max:2000'],
+        ];
     }
 
     public function openNewVersion(int $id): void
@@ -1390,15 +1507,14 @@ class Index extends Component
 
     public function closeNewVersion(): void
     {
-        $this->reset('newVersionDocumentId', 'newVersionFile');
-        $this->resetErrorBag('newVersionFile');
+        $this->reset('newVersionDocumentId', 'newVersionFile', 'newVersionChangeType', 'newVersionNotes');
+        $this->resetErrorBag(['newVersionFile', 'newVersionChangeType', 'newVersionNotes']);
         unset($this->newVersionDocument);
     }
 
     /**
      * The "Add new version" action: the chosen file becomes the document's latest version
-     * whatever it's called, and the document keeps its own name. The file type has to
-     * match because every version is downloaded under that one name.
+     * whatever it's called, and the document keeps its own name.
      */
     public function saveNewVersion(): void
     {
@@ -1406,22 +1522,13 @@ class Index extends Component
         Gate::authorize('addVersion', $document);
 
         $this->validate(
-            ['newVersionFile' => ['required', 'file', 'max:51200']],
+            ['newVersionFile' => ['required', 'file', 'max:51200', new PdfFile], ...$this->changeRules('newVersionChangeType', 'newVersionNotes')],
             ['newVersionFile.required' => 'Choose a file first.', 'newVersionFile.max' => 'The file must not be larger than 50MB.'],
+            ['newVersionChangeType' => 'kind of change', 'newVersionNotes' => 'comment'],
         );
 
-        $expected = Str::lower(pathinfo($document->original_name, PATHINFO_EXTENSION));
-        $actual = Str::lower(pathinfo($this->newVersionFile->getClientOriginalName(), PATHINFO_EXTENSION));
-
-        if ($expected !== $actual) {
-            $this->addError('newVersionFile', $expected === ''
-                ? 'The new version must be the same type of file as this document.'
-                : "The new version must also be a .{$expected} file.");
-
-            return;
-        }
-
-        $this->addDocumentVersion($document, $this->newVersionFile);
+        $this->uploadWarnings = [];
+        $this->addDocumentVersion($document, $this->newVersionFile, $this->newVersionChangeType, $this->newVersionNotes);
 
         $this->closeNewVersion();
         unset($this->documents, $this->items);
@@ -1492,7 +1599,7 @@ class Index extends Component
         ]);
 
         if ($document->user_id !== Auth::id()) {
-            $document->user->notify(new DocumentCommented($comment));
+            rescue(fn () => $document->user->notify(new DocumentCommented($comment)));
         }
 
         $this->newCommentBody = '';
@@ -1799,9 +1906,18 @@ class Index extends Component
         Gate::authorize('addVersion', $document);
 
         $version = DocumentVersion::where('document_id', $document->id)->findOrFail($versionId);
-        abort_if($version->isPending(), 404);
+        // Versions from before every file had to be a PDF can be opened, but not used again.
+        abort_if($version->isPending() || ! $version->isPdf(), 404);
 
-        app(DocumentVersioning::class)->submit($document, $version->path, $version->mime_type, $version->size, Auth::user());
+        app(DocumentVersioning::class)->submit(
+            $document,
+            $version->path,
+            $version->mime_type,
+            $version->size,
+            Auth::user(),
+            $version->changeTypeWhenAddedAgain(),
+            $version->isApproved() ? "Restored from version {$version->version_label}." : $version->change_notes,
+        );
 
         DocumentActivity::create([
             'folder_id' => $document->folder_id,
@@ -1842,7 +1958,7 @@ class Index extends Component
     {
         $document = Document::findOrFail($id);
 
-        abort_unless($document->user_id === Auth::id() || Auth::user()->isAdmin(), 403);
+        Gate::authorize('organize', $document);
         abort_unless($document->isRejected(), 404);
 
         $autoApproved = Auth::user()->isSuperAdmin();
@@ -1890,14 +2006,101 @@ class Index extends Component
         Gate::authorize('manage', $folder);
 
         $this->managingFolderId = $id;
+        $this->managingFolderTeamId = (string) $folder->team_id;
         $this->newPermissionUserId = '';
         $this->newPermissionTeamId = '';
         $this->newPermissionAccess = FolderPermission::ACCESS_EDITOR;
     }
 
+    #[Computed]
+    public function reviewPeriodFolder(): ?Folder
+    {
+        return $this->reviewPeriodFolderId ? Folder::find($this->reviewPeriodFolderId) : null;
+    }
+
+    public static function reviewPeriodLabel(?int $months): string
+    {
+        return $months === null ? 'No review dates' : 'Every '.(self::REVIEW_PERIODS[$months] ?? "{$months} months");
+    }
+
+    public function openReviewPeriod(int $id): void
+    {
+        $folder = Folder::findOrFail($id);
+        Gate::authorize('setReviewPeriod', $folder);
+
+        $this->reviewPeriodFolderId = $id;
+        $this->reviewPeriod = $folder->parent_id === null ? (string) ($folder->review_months ?: '') : (string) $folder->review_months;
+        unset($this->reviewPeriodFolder);
+    }
+
+    public function closeReviewPeriod(): void
+    {
+        $this->reset('reviewPeriodFolderId', 'reviewPeriod');
+    }
+
+    /**
+     * Every department reviews its documents at its own pace, so that's set on its folder.
+     */
+    public function saveReviewPeriod(): void
+    {
+        $folder = Folder::findOrFail($this->reviewPeriodFolderId);
+        Gate::authorize('setReviewPeriod', $folder);
+
+        $this->validate(['reviewPeriod' => ['nullable', Rule::in([0, ...array_keys(self::REVIEW_PERIODS)])]], ['reviewPeriod.in' => 'Choose one from the list.']);
+
+        $folder->update(['review_months' => $this->reviewPeriod === '' ? null : (int) $this->reviewPeriod]);
+
+        $this->closeReviewPeriod();
+        $this->documentControlChanged();
+    }
+
+    protected function documentControlChanged(): void
+    {
+        unset($this->currentFolder, $this->folders, $this->documents, $this->items, $this->menuItems, $this->documentsToRead);
+    }
+
+    /**
+     * For admins: how many top-level folders still need a team.
+     */
+    #[Computed]
+    public function foldersWithoutTeamCount(): int
+    {
+        return Auth::user()->isAdmin() ? Folder::withoutTeam()->count() : 0;
+    }
+
     public function closeFolderSettings(): void
     {
         $this->managingFolderId = null;
+    }
+
+    /**
+     * Choose which team a top-level folder belongs to, and with it everything inside.
+     */
+    public function saveFolderTeam(): void
+    {
+        $folder = Folder::findOrFail($this->managingFolderId);
+
+        Gate::authorize('assignTeam', $folder);
+
+        $data = $this->validate(['managingFolderTeamId' => ['nullable', 'exists:teams,id']], ['managingFolderTeamId.exists' => 'Choose a team from the list.']);
+
+        $folder->update(['team_id' => $data['managingFolderTeamId'] ?: null]);
+
+        unset($this->managingFolder, $this->managingFolderInheritsFrom, $this->folders, $this->documents, $this->items);
+        $this->dispatch('folder-team-saved');
+    }
+
+    /**
+     * Uploading and approving are for the folder's own team, so giving them to anybody else
+     * on its access list would do nothing.
+     */
+    protected function onlyFolderTeamCanEdit(Folder $folder): string
+    {
+        $team = $folder->teamFolder()?->team;
+
+        return $team
+            ? "Only the {$team->name} team can upload or approve here. Others can be added as \"Can view\"."
+            : 'This folder has no team yet, so people can only be added as "Can view". Ask an admin to choose its team.';
     }
 
     public function addFolderUser(): void
@@ -1913,8 +2116,14 @@ class Index extends Component
 
         $user = User::findOrFail($data['newPermissionUserId']);
 
-        if ($data['newPermissionAccess'] === FolderPermission::ACCESS_APPROVER && ! $user->isManager()) {
-            $this->addError('newPermissionUserId', 'Only managers and above can be assigned as approvers.');
+        if ($data['newPermissionAccess'] === FolderPermission::ACCESS_APPROVER && ! $user->isApprover()) {
+            $this->addError('newPermissionUserId', 'Only people with the Approver or Admin role can be assigned as approvers.');
+
+            return;
+        }
+
+        if ($data['newPermissionAccess'] !== FolderPermission::ACCESS_VIEWER && ! $user->isAdmin() && ! $folder->isInTeamOf($user)) {
+            $this->addError('newPermissionUserId', $this->onlyFolderTeamCanEdit($folder));
 
             return;
         }
@@ -1928,7 +2137,7 @@ class Index extends Component
 
         $this->logPermissionActivity($folder, 'user', $user->name, $data['newPermissionAccess'], $existing?->access);
 
-        $user->notify(new FolderAccessGranted($folder, $permission));
+        rescue(fn () => $user->notify(new FolderAccessGranted($folder, $permission)));
 
         $this->newPermissionUserId = '';
         unset($this->managingFolder, $this->managingFolderInheritsFrom, $this->folders, $this->items);
@@ -1947,6 +2156,12 @@ class Index extends Component
 
         $team = Team::findOrFail($data['newPermissionTeamId']);
 
+        if ($data['newPermissionAccess'] !== FolderPermission::ACCESS_VIEWER && $folder->teamFolder()?->team_id !== $team->id) {
+            $this->addError('newPermissionTeamId', $this->onlyFolderTeamCanEdit($folder));
+
+            return;
+        }
+
         $existing = FolderPermission::where('folder_id', $folder->id)->where('team_id', $team->id)->first();
 
         $permission = FolderPermission::updateOrCreate(
@@ -1956,7 +2171,7 @@ class Index extends Component
 
         $this->logPermissionActivity($folder, 'team', $team->name, $data['newPermissionAccess'], $existing?->access);
 
-        $team->members->each(fn (User $member) => $member->notify(new FolderAccessGranted($folder, $permission)));
+        $team->members->each(fn (User $member) => rescue(fn () => $member->notify(new FolderAccessGranted($folder, $permission))));
 
         $this->newPermissionTeamId = '';
         unset($this->managingFolder, $this->managingFolderInheritsFrom, $this->folders, $this->items);

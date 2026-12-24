@@ -179,26 +179,28 @@
                                     </div>
                                     @if ($document->pendingVersion)
                                         <p class="mt-0.5 pl-7 text-xs text-gray-500">
-                                            New version {{ $document->pendingVersion->version_number }} &middot; replaces
-                                            <a href="{{ route('documents.download', $document) }}" class="font-medium text-primary-700 hover:text-primary-900">version {{ $document->current_version }}</a>
+                                            New version {{ $document->pendingVersion->version_label }} &middot; replaces
+                                            <a href="{{ route('documents.download', $document) }}" class="font-medium text-primary-700 hover:text-primary-900">version {{ $document->version_label }}</a>
                                         </p>
                                     @elseif ($document->current_version > 1)
-                                        <p class="mt-0.5 pl-7 text-xs text-gray-500">Version {{ $document->current_version }}</p>
+                                        <p class="mt-0.5 pl-7 text-xs text-gray-500">Version {{ $document->version_label }}</p>
                                     @endif
+                                    @php $submitted = $document->pendingVersion ?? $document; @endphp
+                                    <x-drive.change-notes :type="$submitted->change_type" :notes="$submitted->change_notes" class="mt-1 pl-7" />
                                 </td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell">{{ $document->folder?->name ?? 'Drive root' }}</td>
                                 <td class="px-4 py-3 text-sm text-gray-500">{{ $document->submitter()->name }}</td>
                                 <td class="hidden px-4 py-3 text-sm text-gray-500 sm:table-cell" title="{{ $submittedAt->format('M j, Y g:i A') }}">{{ $submittedAt->diffForHumans() }}</td>
                                 <td class="px-4 py-3">
-                                    @if (! $canReview)
-                                        <span class="text-xs text-gray-400">Awaiting another approver</span>
-                                    @else
-                                        <div class="flex items-center justify-end gap-3">
-                                            <a href="{{ $document->pendingVersion ? route('documents.versions.download', [$document, $document->pendingVersion]) : route('documents.download', $document) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">View</a>
+                                    <div class="flex items-center justify-end gap-3">
+                                        <button type="button" wire:click="openPreview({{ $document->id }})" class="text-sm font-medium text-primary-700 hover:text-primary-900">Preview</button>
+                                        @if (! $canReview)
+                                            <span class="text-xs text-gray-400">Awaiting another approver</span>
+                                        @else
                                             <button type="button" wire:click="approve({{ $document->id }})" class="text-sm font-medium text-green-700 hover:text-green-900">Approve</button>
                                             <button type="button" wire:click="startReject({{ $document->id }})" class="text-sm font-medium text-red-600 hover:text-red-800">Reject</button>
-                                        </div>
-                                    @endif
+                                        @endif
+                                    </div>
                                 </td>
                             </tr>
                         @endforeach
@@ -266,7 +268,7 @@
                                         <svg class="size-5 shrink-0 text-gray-400" viewBox="0 0 24 24" fill="currentColor"><path fill-rule="evenodd" d="M5.625 1.5H9.75a3.75 3.75 0 0 1 3.75 3.75V9h1.875A2.625 2.625 0 0 1 18 11.625v9.375a1.5 1.5 0 0 1-1.5 1.5H5.625a1.5 1.5 0 0 1-1.5-1.5V3a1.5 1.5 0 0 1 1.5-1.5Z" clip-rule="evenodd" /></svg>
                                         <span class="truncate text-sm text-gray-900">{{ $review->document_name }}</span>
                                         @if ($review->version_number > 1)
-                                            <span class="shrink-0 text-xs text-gray-500">Version {{ $review->version_number }}</span>
+                                            <span class="shrink-0 text-xs text-gray-500">Version {{ $review->version_label }}</span>
                                         @endif
                                     </div>
                                     @if (! $review->isApproved() && $review->reason)
@@ -289,6 +291,38 @@
                     </tbody>
                 </table>
             @endif
+        </div>
+    @endif
+
+    {{-- Preview Modal --}}
+    @if ($preview = $this->previewDocument)
+        @php $previewVersion = $preview->pendingVersion; @endphp
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/80 px-4 py-8" wire:click.self="closePreview" wire:keydown.escape.window="closePreview">
+            <div class="flex h-[85vh] w-full max-w-4xl flex-col rounded-lg bg-white shadow-xl">
+                <div class="flex shrink-0 items-center justify-between gap-4 border-b border-gray-100 px-5 py-3">
+                    <div class="min-w-0">
+                        <h2 class="truncate text-sm font-medium text-gray-900">{{ $preview->original_name }}</h2>
+                        <p class="text-xs text-gray-500">Version {{ $preview->versionLabelAwaitingReview() }} &middot; {{ $preview->submitter()->name }}</p>
+                    </div>
+                    <div class="flex shrink-0 items-center gap-4">
+                        <a href="{{ $previewVersion ? route('documents.versions.download', [$preview, $previewVersion]) : route('documents.download', $preview) }}" class="text-sm font-medium text-primary-700 hover:text-primary-900">Download</a>
+                        <button type="button" wire:click="closePreview" class="text-gray-400 hover:text-gray-600" aria-label="Close preview">
+                            <svg class="size-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <x-drive.change-notes :type="($previewVersion ?? $preview)->change_type" :notes="($previewVersion ?? $preview)->change_notes" class="max-h-28 shrink-0 overflow-y-auto border-b border-gray-100 px-5 py-3" />
+
+                <x-drive.preview-content :document="$preview" :version="$previewVersion" />
+
+                @can('review', $preview)
+                    <div class="flex shrink-0 items-center justify-end gap-3 border-t border-gray-100 px-5 py-3">
+                        <button type="button" wire:click="startReject({{ $preview->id }})" class="rounded-md px-4 py-2 text-sm font-medium text-red-600 hover:bg-gray-100">Reject</button>
+                        <x-primary-button type="button" wire:click="approve({{ $preview->id }})" wire:loading.attr="disabled" wire:target="approve">Approve</x-primary-button>
+                    </div>
+                @endcan
+            </div>
         </div>
     @endif
 

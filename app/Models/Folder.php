@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -14,9 +15,11 @@ class Folder extends Model
 
     protected $fillable = [
         'parent_id',
+        'team_id',
         'user_id',
         'name',
         'color',
+        'review_months',
         'deleted_by',
     ];
 
@@ -31,6 +34,11 @@ class Folder extends Model
     protected int $accessAnswersFrom = 0;
 
     protected static int $accessChanges = 0;
+
+    protected function casts(): array
+    {
+        return ['review_months' => 'integer'];
+    }
 
     protected static function booted(): void
     {
@@ -80,6 +88,11 @@ class Folder extends Model
         return $this->belongsTo(Folder::class, 'parent_id');
     }
 
+    public function team(): BelongsTo
+    {
+        return $this->belongsTo(Team::class);
+    }
+
     public function children(): HasMany
     {
         return $this->hasMany(Folder::class, 'parent_id')->orderBy('name');
@@ -123,6 +136,54 @@ class Folder extends Model
     public function viewers(): HasMany
     {
         return $this->permissions()->where('access', FolderPermission::ACCESS_VIEWER);
+    }
+
+    /**
+     * The folder that says which team this one belongs to: itself or the nearest parent
+     * that has a team. Null means no team, where only admins can add things.
+     */
+    public function teamFolder(): ?Folder
+    {
+        return $this->rememberAccess('team-folder', fn () => $this->team_id !== null ? $this : $this->parent?->teamFolder());
+    }
+
+    public function isInTeamOf(User $user): bool
+    {
+        $folder = $this->teamFolder();
+
+        return $folder !== null
+            && $folder->rememberAccess("member-{$user->id}", fn () => $user->teams()->whereKey($folder->team_id)->exists());
+    }
+
+    /**
+     * Top-level folders nobody has chosen a team for, where only admins can add files.
+     */
+    public function scopeWithoutTeam(Builder $query): void
+    {
+        $query->whereNull('parent_id')->whereNull('team_id');
+    }
+
+    /**
+     * How often documents here have to be reviewed, in months: this folder's own setting or
+     * the nearest parent's. Null means they don't have review dates.
+     */
+    public function reviewMonths(): ?int
+    {
+        return $this->rememberAccess('review-months', fn () => $this->review_months !== null
+            ? ($this->review_months ?: null)
+            : $this->parent?->reviewMonths());
+    }
+
+    /**
+     * Put this folder somewhere else. Inside another folder it follows that one's team; at
+     * the top level it keeps the team it had.
+     */
+    public function moveTo(?int $parentId): void
+    {
+        $this->update([
+            'team_id' => $parentId === null ? $this->teamFolder()?->team_id : null,
+            'parent_id' => $parentId,
+        ]);
     }
 
     /**
@@ -216,12 +277,20 @@ class Folder extends Model
     }
 
     /**
-     * Whether the user can create subfolders and upload files into this folder
-     * (as opposed to view-only access).
+     * Whether the user can create subfolders and upload files into this folder. That takes
+     * being in its team; an access list can only narrow it down further.
      */
     public function userCanEdit(User $user): bool
     {
-        if ($user->isAdmin() || $user->id === $this->user_id) {
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        if (! $this->isInTeamOf($user)) {
+            return false;
+        }
+
+        if ($user->id === $this->user_id) {
             return true;
         }
 
@@ -236,6 +305,16 @@ class Folder extends Model
             [FolderPermission::ACCESS_EDITOR, FolderPermission::ACCESS_APPROVER],
             true
         );
+    }
+
+    /**
+     * Whether the user can take copies out of this folder. Everyone else who can open it
+     * only gets the preview.
+     */
+    public function userCanDownload(User $user): bool
+    {
+        return ($this->userHasAccess($user) && ($user->isAdmin() || $this->isInTeamOf($user)))
+            || $this->userCanApprove($user);
     }
 
     public function userCanApprove(User $user): bool
@@ -261,11 +340,12 @@ class Folder extends Model
             return true;
         }
 
-        if ($this->accessSource()?->approvers()->exists()) {
-            return $this->effectiveAccessLevel($user) === FolderPermission::ACCESS_APPROVER && $user->isManager();
+        if (! $user->isApprover() || ! $this->isInTeamOf($user) || ! $this->userHasAccess($user)) {
+            return false;
         }
 
-        return $user->canApprove();
+        return ! $this->accessSource()?->approvers()->exists()
+            || $this->effectiveAccessLevel($user) === FolderPermission::ACCESS_APPROVER;
     }
 
     /**

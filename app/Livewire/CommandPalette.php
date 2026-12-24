@@ -22,6 +22,7 @@ class CommandPalette extends Component
 
         $pages = [
             ['label' => 'Drive', 'route' => 'drive.index'],
+            ['label' => 'Document list', 'route' => 'documents.index'],
             ['label' => 'Teams', 'route' => 'teams.index'],
             ['label' => 'Trash', 'route' => 'drive.trash'],
             ['label' => 'Profile', 'route' => 'profile'],
@@ -32,6 +33,7 @@ class CommandPalette extends Component
         }
 
         if ($user->isAdmin()) {
+            $pages[] = ['label' => 'Dashboard', 'route' => 'admin.dashboard'];
             $pages[] = ['label' => 'Users', 'route' => 'admin.users'];
             $pages[] = ['label' => 'Audit log', 'route' => 'admin.audit-log'];
         }
@@ -84,7 +86,8 @@ class CommandPalette extends Component
         $user = Auth::user();
 
         return Document::query()
-            ->where('original_name', 'like', '%'.$term.'%')
+            ->notObsolete()
+            ->namedLike($term)
             ->with('folder')
             ->latest()
             ->limit(40)
@@ -94,7 +97,7 @@ class CommandPalette extends Component
                     return false;
                 }
 
-                $canApprove = $document->folder ? $document->folder->userCanApprove($user) : $user->canApprove();
+                $canApprove = $document->folder ? $document->folder->userCanApprove($user) : $user->canApproveOutsideFolders();
 
                 return $canApprove || $document->isApproved() || $document->user_id === $user->id;
             })

@@ -20,20 +20,21 @@ class DocumentPendingApproval extends Notification
 
     public function toMail(object $notifiable): MailMessage
     {
+        $notes = ($this->document->pendingVersion ?? $this->document)->change_notes;
+
         return (new MailMessage)
             ->subject('Document awaiting your approval')
             ->greeting("Hi {$notifiable->name},")
             ->line("{$this->document->submitter()->name} uploaded {$this->subject()} and it's waiting for your approval.")
+            ->when($notes, fn (MailMessage $mail) => $mail->line("What changed: {$notes}"))
             ->action('Review it', route('drive.approvals'))
             ->line('You are receiving this because you can approve documents in this folder.');
     }
 
     protected function subject(): string
     {
-        $number = $this->document->versionAwaitingReview();
-
-        return $number > 1
-            ? "version {$number} of \"{$this->document->original_name}\""
+        return $this->document->versionAwaitingReview() > 1
+            ? "version {$this->document->versionLabelAwaitingReview()} of \"{$this->document->original_name}\""
             : "\"{$this->document->original_name}\"";
     }
 

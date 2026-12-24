@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Drive;
 
+use App\Livewire\Drive\Index;
 use App\Livewire\Drive\Trash;
 use App\Models\Document;
 use App\Models\DocumentActivity;
@@ -10,11 +11,12 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class TrashTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -30,7 +32,7 @@ class TrashTest extends TestCase
         $document = Document::factory()->for($user)->create(['path' => 'documents/report.pdf']);
 
         Livewire::actingAs($user)
-            ->test(\App\Livewire\Drive\Index::class)
+            ->test(Index::class)
             ->call('deleteDocument', $document->id)
             ->assertHasNoErrors();
 

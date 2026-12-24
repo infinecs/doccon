@@ -12,11 +12,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class ShareLinksTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -27,7 +28,7 @@ class ShareLinksTest extends TestCase
 
     public function test_the_owner_can_create_a_share_link_for_their_document(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
         Livewire::actingAs($owner)
@@ -41,7 +42,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_non_owner_cannot_create_a_share_link(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $stranger = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
@@ -55,7 +56,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_link_without_a_password_never_opens_for_a_guest(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         Storage::disk('local')->put($document->path, 'file contents');
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
@@ -73,7 +74,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_signed_in_user_who_can_open_the_file_does_not_need_the_password(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $colleague = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         Storage::disk('local')->put($document->path, 'file contents');
@@ -89,7 +90,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_signed_in_user_without_access_still_needs_the_password(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $member = User::factory()->create();
         $stranger = User::factory()->create();
         $folder = Folder::factory()->for($owner)->create();
@@ -109,7 +110,7 @@ class ShareLinksTest extends TestCase
 
     public function test_choosing_to_log_in_brings_the_visitor_back_to_the_link(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
 
@@ -118,7 +119,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_new_password_locks_out_visitors_who_used_the_old_one(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
         $old = $link->generatePassword();
@@ -135,7 +136,7 @@ class ShareLinksTest extends TestCase
 
     public function test_password_guessing_is_rate_limited(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
         $password = $link->generatePassword();
@@ -151,7 +152,7 @@ class ShareLinksTest extends TestCase
 
     public function test_only_the_owner_or_an_admin_can_reset_a_link_password(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
 
@@ -168,7 +169,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_link_created_without_typing_a_password_gets_a_generated_one(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
         $component = Livewire::actingAs($owner)
@@ -186,7 +187,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_shared_folder_leaves_out_subfolders_the_sharer_cannot_open(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $other = User::factory()->create();
         $folder = Folder::factory()->for($owner)->create(['name' => 'Shared']);
         $open = Folder::factory()->for($other)->create(['name' => 'Open', 'parent_id' => $folder->id]);
@@ -211,7 +212,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_pending_documents_share_link_is_gone(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_PENDING]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
 
@@ -220,7 +221,7 @@ class ShareLinksTest extends TestCase
 
     public function test_an_expired_share_link_is_gone(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
         $link->forceFill(['expires_at' => now()->subDay()])->save();
@@ -230,7 +231,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_password_protected_link_requires_the_correct_password(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         Storage::disk('local')->put($document->path, 'secret contents');
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
@@ -248,7 +249,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_folder_share_link_zips_only_approved_documents(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
         $approved = Document::factory()->for($folder)->for($owner)->create(['original_name' => 'approved.txt', 'status' => Document::STATUS_APPROVED]);
         $pending = Document::factory()->for($folder)->for($owner)->create(['original_name' => 'pending.txt', 'status' => Document::STATUS_PENDING]);
@@ -263,7 +264,7 @@ class ShareLinksTest extends TestCase
 
     public function test_copy_share_link_creates_one_when_none_exists_and_dispatches_the_url(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
         Livewire::actingAs($owner)
@@ -278,7 +279,7 @@ class ShareLinksTest extends TestCase
 
     public function test_copy_share_link_reuses_the_persons_own_working_link_instead_of_creating_another(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $existing = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
         $existing->generatePassword();
@@ -295,7 +296,7 @@ class ShareLinksTest extends TestCase
 
     public function test_copy_share_link_skips_links_without_a_password_made_by_others_or_expired(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
         ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
@@ -316,7 +317,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_non_owner_cannot_copy_create_a_share_link(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $stranger = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
@@ -330,7 +331,7 @@ class ShareLinksTest extends TestCase
 
     public function test_copy_share_link_works_for_folders_too(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
 
         Livewire::actingAs($owner)
@@ -343,7 +344,7 @@ class ShareLinksTest extends TestCase
 
     public function test_creating_a_private_link_syncs_the_chosen_authorized_users(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $allowed = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
 
@@ -362,7 +363,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_guest_visiting_a_private_link_is_redirected_to_login(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id, 'visibility' => ShareLink::VISIBILITY_PRIVATE]);
 
@@ -372,7 +373,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_signed_in_user_not_on_the_allow_list_is_forbidden(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $stranger = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id, 'visibility' => ShareLink::VISIBILITY_PRIVATE]);
@@ -382,7 +383,7 @@ class ShareLinksTest extends TestCase
 
     public function test_an_authorized_user_can_view_a_private_link(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $allowed = User::factory()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         Storage::disk('local')->put($document->path, 'private contents');
@@ -395,7 +396,7 @@ class ShareLinksTest extends TestCase
 
     public function test_the_creator_and_an_admin_can_always_open_their_own_private_link(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $admin = User::factory()->admin()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id, 'visibility' => ShareLink::VISIBILITY_PRIVATE]);
@@ -406,7 +407,7 @@ class ShareLinksTest extends TestCase
 
     public function test_copy_share_link_never_reuses_a_private_link_as_the_quick_public_link(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id, 'visibility' => ShareLink::VISIBILITY_PRIVATE]);
 
@@ -421,7 +422,7 @@ class ShareLinksTest extends TestCase
 
     public function test_revoking_a_link_removes_it(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $document = Document::factory()->for($owner)->create(['status' => Document::STATUS_APPROVED]);
         $link = ShareLink::create(['document_id' => $document->id, 'created_by' => $owner->id]);
 
@@ -437,7 +438,7 @@ class ShareLinksTest extends TestCase
 
     public function test_the_owner_can_see_a_folder_links_current_password_again(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
 
         Livewire::actingAs($owner)
@@ -467,7 +468,7 @@ class ShareLinksTest extends TestCase
 
     public function test_someone_who_cannot_share_the_folder_cannot_see_its_password(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
         $link = new ShareLink(['folder_id' => $folder->id, 'created_by' => $owner->id]);
         $link->generatePassword();
@@ -481,7 +482,7 @@ class ShareLinksTest extends TestCase
 
     public function test_a_password_set_before_copies_were_kept_cannot_be_shown(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
         $link = ShareLink::create(['folder_id' => $folder->id, 'created_by' => $owner->id]);
         $link->forceFill(['password_hash' => Hash::make('old-password'), 'password_changed_at' => now()])->save();
@@ -499,7 +500,7 @@ class ShareLinksTest extends TestCase
 
     public function test_an_old_password_comes_with_advice_to_change_it(): void
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $folder = Folder::factory()->for($owner)->create();
         $link = new ShareLink(['folder_id' => $folder->id, 'created_by' => $owner->id]);
         $link->generatePassword();
@@ -529,7 +530,7 @@ class ShareLinksTest extends TestCase
      */
     protected function sharedIsoFolder(): array
     {
-        $owner = User::factory()->create();
+        $owner = User::factory()->approver()->create();
         $other = User::factory()->create();
         $iso = Folder::factory()->for($owner)->create(['name' => 'ISO']);
         $procedures = Folder::factory()->for($owner)->create(['name' => 'Procedures', 'parent_id' => $iso->id]);

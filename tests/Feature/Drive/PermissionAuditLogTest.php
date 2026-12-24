@@ -11,11 +11,12 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class PermissionAuditLogTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_granting_a_user_access_logs_a_granted_entry(): void
     {
@@ -94,7 +95,8 @@ class PermissionAuditLogTest extends TestCase
 
         $owner = User::factory()->create();
         $team = Team::factory()->create(['name' => 'Finance']);
-        $folder = Folder::factory()->for($owner)->create();
+        $team->members()->attach($owner);
+        $folder = Folder::factory()->for($owner)->create(['team_id' => $team->id]);
 
         Livewire::actingAs($owner)
             ->test(DriveIndex::class)

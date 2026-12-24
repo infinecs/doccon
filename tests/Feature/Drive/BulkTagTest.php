@@ -5,15 +5,17 @@ namespace Tests\Feature\Drive;
 use App\Livewire\Drive\Index as DriveIndex;
 use App\Models\Document;
 use App\Models\Folder;
+use App\Models\FolderPermission;
 use App\Models\Tag;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class BulkTagTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_applying_a_bulk_tag_adds_it_to_every_selected_document(): void
     {
@@ -72,7 +74,7 @@ class BulkTagTest extends TestCase
         $owner = User::factory()->create();
         $stranger = User::factory()->create();
         $folder = Folder::factory()->for($owner)->create();
-        \App\Models\FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $owner->id, 'access' => 'viewer']);
+        FolderPermission::create(['folder_id' => $folder->id, 'user_id' => $owner->id, 'access' => 'viewer']);
         $privateDocument = Document::factory()->for($owner)->create(['folder_id' => $folder->id, 'status' => Document::STATUS_PENDING]);
 
         Livewire::actingAs($stranger)

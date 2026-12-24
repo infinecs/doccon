@@ -23,9 +23,8 @@ class User extends Authenticatable
 
     public const ROLE_ADMIN = 'admin';
 
-    public const ROLE_MANAGER = 'manager';
-
-    public const ROLE_STAFF = 'staff';
+    /** Approves files for the teams they belong to. */
+    public const ROLE_APPROVER = 'approver';
 
     public const ROLE_USER = 'user';
 
@@ -36,8 +35,7 @@ class User extends Authenticatable
      */
     public const ROLES = [
         self::ROLE_USER,
-        self::ROLE_STAFF,
-        self::ROLE_MANAGER,
+        self::ROLE_APPROVER,
         self::ROLE_ADMIN,
         self::ROLE_SUPERADMIN,
     ];
@@ -61,6 +59,7 @@ class User extends Authenticatable
         'notify_email_folder_access_granted',
         'notify_email_document_commented',
         'notify_email_read_request',
+        'notify_email_review_due',
     ];
 
     /**
@@ -91,6 +90,7 @@ class User extends Authenticatable
             'notify_email_folder_access_granted' => 'boolean',
             'notify_email_document_commented' => 'boolean',
             'notify_email_read_request' => 'boolean',
+            'notify_email_review_due' => 'boolean',
             'two_factor_secret' => 'encrypted',
             'two_factor_recovery_codes' => 'encrypted:array',
             'two_factor_confirmed_at' => 'datetime',
@@ -187,21 +187,30 @@ class User extends Authenticatable
     }
 
     /**
-     * Manager and above are eligible to be assigned as folder approvers.
+     * Approver and above. An approver still only approves in their own teams: see
+     * Folder::userCanApprove().
      */
-    public function isManager(): bool
+    public function isApprover(): bool
     {
-        return $this->isAtLeast(self::ROLE_MANAGER);
+        return $this->isAtLeast(self::ROLE_APPROVER);
     }
 
     /**
-     * Whether this user can approve or reject pending document uploads
-     * that have no folder-specific approvers configured. Includes anyone who
-     * has temporarily delegated their approval authority to this user.
+     * Whether this user approves files anywhere, so has a use for the Approvals page.
+     * Includes anyone who was temporarily delegated somebody's approval authority.
      */
     public function canApprove(): bool
     {
-        return $this->isManager() || $this->activeDelegators()->contains(fn (User $delegator) => $delegator->isManager());
+        return $this->isApprover() || $this->activeDelegators()->contains(fn (User $delegator) => $delegator->isApprover());
+    }
+
+    /**
+     * Whether this user can approve files that aren't in any folder. Those belong to no
+     * team, so that's up to admins (or whoever they delegated to).
+     */
+    public function canApproveOutsideFolders(): bool
+    {
+        return $this->isAdmin() || $this->activeDelegators()->contains(fn (User $delegator) => $delegator->isAdmin());
     }
 
     /**
@@ -280,8 +289,7 @@ class User extends Authenticatable
         return match ($role) {
             self::ROLE_SUPERADMIN => 'Super Admin',
             self::ROLE_ADMIN => 'Admin',
-            self::ROLE_MANAGER => 'Manager',
-            self::ROLE_STAFF => 'Staff',
+            self::ROLE_APPROVER => 'Approver',
             default => 'User',
         };
     }

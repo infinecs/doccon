@@ -10,11 +10,12 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
+use Tests\Concerns\EveryoneSharesATeam;
 use Tests\TestCase;
 
 class FolderListingTest extends TestCase
 {
-    use RefreshDatabase;
+    use EveryoneSharesATeam, RefreshDatabase;
 
     public function test_opening_a_folder_takes_the_same_number_of_queries_however_many_files_it_has(): void
     {
@@ -22,7 +23,7 @@ class FolderListingTest extends TestCase
         $restricted = Folder::factory()->for($owner)->create();
         $folder = Folder::factory()->for($owner)->create(['parent_id' => $restricted->id]);
 
-        foreach (['approver' => User::factory()->manager()->create(), 'viewer' => User::factory()->create()] as $access => $user) {
+        foreach (['approver' => User::factory()->approver()->create(), 'viewer' => User::factory()->create()] as $access => $user) {
             FolderPermission::create(['folder_id' => $restricted->id, 'user_id' => $user->id, 'access' => $access]);
 
             $few = $this->queriesToOpen($folder, $user, 3);

@@ -3,14 +3,16 @@
     <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
             <h1 class="text-xl font-semibold text-gray-900">Teams</h1>
-            <p class="mt-1 text-sm text-gray-500">Group people together to assign them to folders in one go.</p>
+            <p class="mt-1 text-sm text-gray-500">Each team is a department. Members can upload to their team's folders, and its approvers approve them. Someone can be in several teams.</p>
         </div>
         <div class="flex items-center gap-2">
             <x-text-input wire:model.live.debounce.300ms="teamSearch" placeholder="Search teams&hellip;" class="block w-48" />
+            @can('create', App\Models\Team::class)
             <button type="button" wire:click="$set('showCreateModal', true)" class="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-primary-700 px-3 py-2 text-sm font-medium text-white hover:bg-primary-600">
                 <svg class="size-4" viewBox="0 0 20 20" fill="currentColor"><path d="M10 3a1 1 0 0 1 1 1v5h5a1 1 0 1 1 0 2h-5v5a1 1 0 1 1-2 0v-5H4a1 1 0 1 1 0-2h5V4a1 1 0 0 1 1-1Z" /></svg>
                 New Team
             </button>
+            @endcan
         </div>
     </div>
 
@@ -20,7 +22,7 @@
             <p class="mt-3 text-sm font-medium text-gray-900">
                 {{ $teamSearch !== '' ? 'No teams match your search' : 'No teams yet' }}
             </p>
-            <p class="text-sm text-gray-500">Create a team to start grouping people together.</p>
+            <p class="text-sm text-gray-500">{{ auth()->user()->isAdmin() ? 'Create a team for each department.' : 'An admin can create teams and add you to them.' }}</p>
         </div>
     @else
         <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">

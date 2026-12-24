@@ -2,8 +2,7 @@
     $roleClasses = [
         'superadmin' => 'bg-violet-50 text-violet-700 ring-violet-200',
         'admin' => 'bg-primary-50 text-primary-700 ring-primary-200',
-        'manager' => 'bg-teal-50 text-teal-700 ring-teal-200',
-        'staff' => 'bg-amber-50 text-amber-700 ring-amber-200',
+        'approver' => 'bg-teal-50 text-teal-700 ring-teal-200',
         'user' => 'bg-gray-100 text-gray-600 ring-gray-200',
     ];
     $chip = 'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset';
