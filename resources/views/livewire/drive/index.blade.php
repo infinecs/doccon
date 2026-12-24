@@ -6,7 +6,7 @@
             view: localStorage.getItem('drive-view') || 'list',
             dragging: false,
             dragCounter: 0,
-            canContribute: @js($this->canUploadHere),
+            canContribute: false,
             {{-- Selection lives in the browser so it responds instantly; Livewire sends it along with the next action. --}}
             isSelected(key) {
                 return $wire.selected.includes(key);
@@ -25,6 +25,8 @@
             newFolderSent: false,
             uploadSent: false,
             uploadError: false,
+            uploading: false,
+            uploadProgress: 0,
             findItem(key) {
                 return JSON.parse(this.$refs.items.dataset.items)[key];
             },
@@ -71,6 +73,28 @@
                 this.$refs.uploadInput.value = '';
                 if ($wire.uploads.length) $wire.uploads = [];
                 $wire.showUploadModal = true;
+            },
+            closeUpload() {
+                // Before 0% or after 100% there is no transfer left to stop, only Livewire's own requests.
+                if (this.uploading && this.uploadProgress > 0 && this.uploadProgress < 100) $wire.cancelUpload('uploads');
+                this.uploadError = false;
+                $wire.showUploadModal = false;
+            },
+            startUpload() {
+                this.uploading = true;
+                this.uploadProgress = 0;
+                this.uploadError = false;
+            },
+            dropFiles(files) {
+                this.startUpload();
+                $wire.uploadMultiple(
+                    'uploads',
+                    files,
+                    () => { this.uploading = false; $wire.uploadFiles() },
+                    () => { this.uploading = false; this.uploadError = true },
+                    (event) => this.uploadProgress = event.detail.progress,
+                    () => this.uploading = false,
+                );
             },
             dragItem(event, key) {
                 this.menu.open = false;
@@ -145,11 +169,12 @@
         @dragover.prevent
         @drop.prevent="
             dragging = false; dragCounter = 0;
-            if (canContribute && $event.dataTransfer.files.length) {
-                $wire.uploadMultiple('uploads', $event.dataTransfer.files, () => $wire.uploadFiles());
-            }
+            if (canContribute && ! uploading && $event.dataTransfer.files.length) dropFiles($event.dataTransfer.files);
         "
     >
+        {{-- Kept out of x-data: if that changed between folders, Alpine would start a second copy of everything in it. --}}
+        <span hidden wire:key="can-contribute-{{ (int) $this->canUploadHere }}" x-init="canContribute = @js($this->canUploadHere)"></span>
+
         <div
             x-show="dragging"
             x-cloak
@@ -688,8 +713,17 @@
         </div>
     @endif
 
+    {{-- Files dropped on the page have no window of their own to show progress in. --}}
+    <div x-show="(uploading || uploadError) && ! $wire.showUploadModal" x-cloak class="fixed bottom-4 right-4 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-lg bg-white p-4 shadow-xl ring-1 ring-gray-200">
+        <x-drive.upload-progress />
+        <div x-show="uploadError" class="flex items-start justify-between gap-3 text-sm">
+            <p class="text-red-600">The files failed to upload. They may be over 50MB, or the connection was interrupted.</p>
+            <button type="button" @click="uploadError = false" class="font-medium text-gray-600 hover:text-gray-900">Close</button>
+        </div>
+    </div>
+
     {{-- Upload Modal --}}
-    <div x-show="$wire.showUploadModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" @click.self="$wire.showUploadModal = false" @keydown.escape="$wire.showUploadModal = false">
+    <div x-show="$wire.showUploadModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/50 px-4" @click.self="closeUpload()" @keydown.escape="closeUpload()">
         <div class="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
             <h2 class="text-lg font-medium text-gray-900">Upload PDF files</h2>
             <p class="mt-1 text-sm text-gray-500">Only PDFs can be uploaded, up to 50MB each. Others can open them once they're approved.</p>
@@ -701,8 +735,11 @@
                     wire:model="uploads"
                     accept=".pdf,application/pdf"
                     multiple
-                    x-on:livewire-upload-start="uploadError = false"
-                    x-on:livewire-upload-error="uploadError = true"
+                    x-on:livewire-upload-start="startUpload()"
+                    x-on:livewire-upload-progress="uploadProgress = $event.detail.progress"
+                    x-on:livewire-upload-finish="uploading = false"
+                    x-on:livewire-upload-cancel="uploading = false"
+                    x-on:livewire-upload-error="uploading = false; uploadError = true"
                     class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
                 />
                 <div x-show="uploadSent"><x-input-error :messages="$errors->get('uploads.*')" class="mt-2" /></div>
@@ -711,7 +748,7 @@
                     One or more files failed to upload. They may exceed the 50MB size limit, or the connection was interrupted &mdash; please try again.
                 </p>
 
-                <div wire:loading wire:target="uploads" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
+                <x-drive.upload-progress class="mt-4" />
 
                 @if ($uploads)
                     <ul class="mt-3 space-y-1 text-sm text-gray-600">
@@ -736,8 +773,11 @@
                 @endif
 
                 <div class="mt-6 flex justify-end gap-3">
-                    <button type="button" @click="$wire.showUploadModal = false" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
-                    <x-primary-button wire:loading.attr="disabled" wire:target="uploadFiles">Upload</x-primary-button>
+                    <button type="button" @click="closeUpload()" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
+                    <x-primary-button x-bind:disabled="uploading || ! $wire.uploads.length">
+                        <span wire:loading.remove wire:target="uploadFiles">Upload</span>
+                        <span wire:loading wire:target="uploadFiles">Saving&hellip;</span>
+                    </x-primary-button>
                 </div>
             </form>
         </div>
@@ -763,13 +803,16 @@
                     @endif
                 </p>
 
-                <form wire:submit="saveNewVersion" class="mt-4" x-data="{ uploadError: false }">
+                <form wire:submit="saveNewVersion" class="mt-4" x-data="{ uploadError: false, uploading: false, uploadProgress: 0, ready: false }">
                     <input
                         type="file"
                         wire:model="newVersionFile"
                         accept=".pdf,application/pdf"
-                        x-on:livewire-upload-start="uploadError = false"
-                        x-on:livewire-upload-error="uploadError = true"
+                        x-on:livewire-upload-start="uploading = true; uploadProgress = 0; uploadError = false; ready = false"
+                        x-on:livewire-upload-progress="uploadProgress = $event.detail.progress"
+                        x-on:livewire-upload-finish="uploading = false; ready = true"
+                        x-on:livewire-upload-cancel="uploading = false"
+                        x-on:livewire-upload-error="uploading = false; uploadError = true"
                         class="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-primary-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-700 hover:file:bg-primary-100"
                     />
                     <x-input-error :messages="$errors->get('newVersionFile')" class="mt-2" />
@@ -778,7 +821,7 @@
                         The file failed to upload. It may exceed the 50MB size limit, or the connection was interrupted &mdash; please try again.
                     </p>
 
-                    <div wire:loading wire:target="newVersionFile" class="mt-2 text-sm text-gray-500">Uploading&hellip;</div>
+                    <x-drive.upload-progress class="mt-4" />
 
                     <div class="mt-5">
                         <x-drive.change-fields
@@ -791,7 +834,10 @@
 
                     <div class="mt-6 flex justify-end gap-3">
                         <button type="button" wire:click="closeNewVersion" class="rounded-md px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100">Cancel</button>
-                        <x-primary-button wire:loading.attr="disabled" wire:target="newVersionFile, saveNewVersion">Add version</x-primary-button>
+                        <x-primary-button x-bind:disabled="uploading || ! ready">
+                            <span wire:loading.remove wire:target="saveNewVersion">Add version</span>
+                            <span wire:loading wire:target="saveNewVersion">Saving&hellip;</span>
+                        </x-primary-button>
                     </div>
                 </form>
             </div>
