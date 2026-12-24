@@ -12,6 +12,7 @@ use App\Notifications\DocumentReviewed;
 use App\Notifications\FolderAccessGranted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Mail\Markdown;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
@@ -156,5 +157,22 @@ class EmailNotificationsTest extends TestCase
             'mail.mailers.smtp.port' => 1,
             'mail.mailers.smtp.timeout' => 3,
         ]);
+    }
+
+    public function test_emails_carry_the_branding_and_show_what_people_typed_as_it_was(): void
+    {
+        $approver = User::factory()->approver()->create();
+        $document = Document::factory()->create(['original_name' => 'a & b.pdf', 'change_notes' => "First *line*\n\n- <b>second</b> [x](http://evil.test)"]);
+
+        $mail = (new DocumentPendingApproval($document))->toMail($approver);
+        $html = (string) $mail->render();
+
+        $this->assertStringContainsString(asset('images/logo.png'), $html);
+        $this->assertStringContainsString('a &amp; b.pdf', $html);
+        $this->assertStringContainsString('First *line*<br><br>- &lt;b&gt;second&lt;/b&gt; [x](http://evil.test)', $html);
+
+        $text = (string) app(Markdown::class)->renderText($mail->markdown, $mail->data());
+        $this->assertStringContainsString('Document: a & b.pdf', $text);
+        $this->assertStringNotContainsString('<table', $text);
     }
 }

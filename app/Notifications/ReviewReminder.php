@@ -3,7 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Document;
-use Illuminate\Notifications\Messages\MailMessage;
+use App\Notifications\Messages\SystemMail;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Collection;
 
@@ -27,10 +27,13 @@ class ReviewReminder extends Notification
         return $notifiable->notify_email_review_due ? ['database', 'mail'] : ['database'];
     }
 
-    public function toMail(object $notifiable): MailMessage
+    public function toMail(object $notifiable): SystemMail
     {
-        $mail = (new MailMessage)
-            ->subject($this->documents->count() === 1 ? 'A document needs its review' : "{$this->documents->count()} documents need their review")
+        $overdue = $this->documents->contains(fn (Document $document) => $document->isReviewOverdue());
+
+        $mail = (new SystemMail)
+            ->subject($this->documents->count() === 1 ? 'Document due for review' : "{$this->documents->count()} documents due for review")
+            ->status($overdue ? 'Review overdue' : 'Review due', $overdue ? SystemMail::DANGER : SystemMail::WARNING)
             ->greeting("Hi {$notifiable->name},")
             ->line($this->message());
 

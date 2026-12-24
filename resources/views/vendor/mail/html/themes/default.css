@@ -1,0 +1,392 @@
+/* Base */
+
+body,
+body *:not(html):not(style):not(br):not(tr):not(code) {
+    box-sizing: border-box;
+    font-family: Figtree, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif,
+        'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol';
+    position: relative;
+}
+
+body {
+    -webkit-text-size-adjust: none;
+    background-color: #f3f4f6;
+    color: #4b5563;
+    height: 100%;
+    line-height: 1.4;
+    margin: 0;
+    padding: 0;
+    width: 100% !important;
+}
+
+p,
+ul,
+ol,
+blockquote {
+    line-height: 1.4;
+    text-align: start;
+}
+
+a {
+    color: #17316a;
+}
+
+a img {
+    border: none;
+}
+
+/* Typography */
+
+h1 {
+    color: #111827;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.35;
+    margin-bottom: 20px;
+    margin-top: 0;
+    text-align: start;
+}
+
+h2 {
+    font-size: 16px;
+    font-weight: bold;
+    margin-top: 0;
+    text-align: start;
+}
+
+h3 {
+    font-size: 14px;
+    font-weight: bold;
+    margin-top: 0;
+    text-align: left;
+}
+
+p {
+    font-size: 15px;
+    line-height: 1.6em;
+    margin-top: 0;
+    text-align: left;
+}
+
+p.sub {
+    font-size: 12px;
+}
+
+img {
+    max-width: 100%;
+}
+
+/* Layout */
+
+.wrapper {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 100%;
+    background-color: #f3f4f6;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+}
+
+.content {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 100%;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+}
+
+/* Header */
+
+.header {
+    padding: 32px 16px 20px;
+    text-align: center;
+}
+
+.header a {
+    color: #17316a;
+    font-size: 19px;
+    font-weight: bold;
+    text-decoration: none;
+}
+
+/* Logo */
+
+.logo {
+    color: #17316a;
+    font-size: 22px;
+    font-weight: bold;
+    height: 50px;
+    width: 194px;
+}
+
+.system-name {
+    color: #6b7280;
+    font-size: 13px;
+    margin: 6px 0 0;
+    text-align: center;
+}
+
+/* Body */
+
+.body {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 100%;
+    background-color: #f3f4f6;
+    border-bottom: 1px solid #f3f4f6;
+    border-top: 1px solid #f3f4f6;
+    margin: 0;
+    padding: 0;
+    width: 100%;
+}
+
+.inner-body {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 570px;
+    background-color: #ffffff;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    border-top: 4px solid #17316a;
+    box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
+    margin: 0 auto;
+    padding: 0;
+    width: 570px;
+}
+
+.inner-body a {
+    word-break: break-all;
+}
+
+/* Subcopy */
+
+.subcopy {
+    border-top: 1px solid #e5e7eb;
+    margin-top: 25px;
+    padding-top: 25px;
+}
+
+.subcopy p {
+    color: #6b7280;
+    font-size: 12px;
+}
+
+/* Footer */
+
+.footer {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 570px;
+    margin: 0 auto;
+    padding: 0;
+    text-align: center;
+    width: 570px;
+}
+
+.footer p {
+    color: #6b7280;
+    font-size: 12px;
+    text-align: center;
+}
+
+.footer a {
+    color: #6b7280;
+    text-decoration: underline;
+}
+
+/* Tables */
+
+.table table {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 100%;
+    margin: 30px auto;
+    width: 100%;
+}
+
+.table th {
+    border-bottom: 1px solid #e5e7eb;
+    margin: 0;
+    padding-bottom: 8px;
+}
+
+.table td {
+    color: #4b5563;
+    font-size: 15px;
+    line-height: 18px;
+    margin: 0;
+    padding: 10px 0;
+}
+
+.content-cell {
+    max-width: 100vw;
+    padding: 32px;
+}
+
+/* Buttons */
+
+.action {
+    -premailer-cellpadding: 0;
+    -premailer-cellspacing: 0;
+    -premailer-width: 100%;
+    margin: 30px auto;
+    padding: 0;
+    text-align: center;
+    width: 100%;
+    float: unset;
+}
+
+.button {
+    -webkit-text-size-adjust: none;
+    border-radius: 6px;
+    color: #ffffff;
+    display: inline-block;
+    font-size: 15px;
+    font-weight: 600;
+    overflow: hidden;
+    text-decoration: none;
+}
+
+.button-blue,
+.button-primary {
+    background-color: #17316a;
+    border-bottom: 8px solid #17316a;
+    border-left: 18px solid #17316a;
+    border-right: 18px solid #17316a;
+    border-top: 8px solid #17316a;
+}
+
+.button-green,
+.button-success {
+    background-color: #16a34a;
+    border-bottom: 8px solid #16a34a;
+    border-left: 18px solid #16a34a;
+    border-right: 18px solid #16a34a;
+    border-top: 8px solid #16a34a;
+}
+
+.button-red,
+.button-error {
+    background-color: #dc2626;
+    border-bottom: 8px solid #dc2626;
+    border-left: 18px solid #dc2626;
+    border-right: 18px solid #dc2626;
+    border-top: 8px solid #dc2626;
+}
+
+/* Panels */
+
+.panel {
+    border-left: #17316a solid 4px;
+    margin: 21px 0;
+}
+
+.panel-content {
+    background-color: #f3f4f6;
+    color: #4b5563;
+    padding: 16px;
+}
+
+.panel-content p {
+    color: #4b5563;
+}
+
+.panel-item {
+    padding: 0;
+}
+
+.panel-item p:last-of-type {
+    margin-bottom: 0;
+    padding-bottom: 0;
+}
+
+/* Status label, facts and quotes: see SystemMail */
+
+.status-line {
+    margin-bottom: 12px;
+}
+
+.status {
+    border-radius: 12px;
+    display: inline-block;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    padding: 4px 10px;
+}
+
+.status-info {
+    background-color: #eef3fb;
+    color: #17316a;
+}
+
+.status-warning {
+    background-color: #fffbeb;
+    color: #b45309;
+}
+
+.status-success {
+    background-color: #f0fdf4;
+    color: #15803d;
+}
+
+.status-danger {
+    background-color: #fef2f2;
+    color: #b91c1c;
+}
+
+.details {
+    border-top: 1px solid #e5e7eb;
+    margin: 24px 0;
+    width: 100%;
+}
+
+.details td {
+    border-bottom: 1px solid #e5e7eb;
+    font-size: 14px;
+    line-height: 20px;
+    padding: 10px 0;
+    text-align: left;
+}
+
+.details .details-name {
+    color: #6b7280;
+    padding-right: 16px;
+}
+
+.details .details-value {
+    color: #111827;
+    font-weight: 600;
+    word-break: break-word;
+}
+
+.quote {
+    margin: 24px 0;
+}
+
+.quote-content {
+    background-color: #f9fafb;
+    border-left: 4px solid #17316a;
+    padding: 14px 16px;
+}
+
+.quote-title {
+    color: #6b7280;
+    font-size: 12px;
+    font-weight: 600;
+    margin: 0 0 4px;
+}
+
+.quote-text {
+    color: #111827;
+    font-size: 14px;
+    margin: 0;
+}
+
+/* Utilities */
+
+.break-all {
+    word-break: break-all;
+}

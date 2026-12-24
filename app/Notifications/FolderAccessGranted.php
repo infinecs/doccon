@@ -4,7 +4,7 @@ namespace App\Notifications;
 
 use App\Models\Folder;
 use App\Models\FolderPermission;
-use Illuminate\Notifications\Messages\MailMessage;
+use App\Notifications\Messages\SystemMail;
 use Illuminate\Notifications\Notification;
 
 class FolderAccessGranted extends Notification
@@ -19,12 +19,17 @@ class FolderAccessGranted extends Notification
         return $notifiable->notify_email_folder_access_granted ? ['database', 'mail'] : ['database'];
     }
 
-    public function toMail(object $notifiable): MailMessage
+    public function toMail(object $notifiable): SystemMail
     {
-        return (new MailMessage)
-            ->subject("You've been given access to \"{$this->folder->name}\"")
+        return (new SystemMail)
+            ->subject("Folder access: {$this->folder->name}")
+            ->status('Access given')
             ->greeting("Hi {$notifiable->name},")
-            ->line("You were given \"{$this->permission->label()}\" access to \"{$this->folder->name}\".")
+            ->line('You have been given access to a folder.')
+            ->details([
+                'Folder' => $this->folder->name,
+                'Your access' => $this->permission->label(),
+            ])
             ->action('Open folder', route('drive.index', ['folder' => $this->folder->id]));
     }
 

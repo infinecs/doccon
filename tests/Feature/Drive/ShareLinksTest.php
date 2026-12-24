@@ -572,7 +572,7 @@ class ShareLinksTest extends TestCase
             ->assertViewIs('share.folder')
             ->assertSee('Quality manual.pdf')
             ->assertSee('Procedures')
-            ->assertDontSee('HR')
+            ->assertDontSeeText('HR')
             ->assertDontSee('SOP-01.txt')
             ->assertSee('Download all');
 

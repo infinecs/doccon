@@ -5,7 +5,7 @@ namespace App\Notifications;
 use App\Models\Document;
 use App\Models\DocumentReview;
 use App\Models\User;
-use Illuminate\Notifications\Messages\MailMessage;
+use App\Notifications\Messages\SystemMail;
 use Illuminate\Notifications\Notification;
 
 class DocumentReviewed extends Notification
@@ -24,18 +24,22 @@ class DocumentReviewed extends Notification
         return $notifiable->notify_email_document_reviewed ? ['database', 'mail'] : ['database'];
     }
 
-    public function toMail(object $notifiable): MailMessage
+    public function toMail(object $notifiable): SystemMail
     {
-        $mail = (new MailMessage)
-            ->subject("Your document was {$this->verb()}")
+        return (new SystemMail)
+            ->subject(ucfirst($this->verb()).": {$this->document->original_name}")
+            ->status(ucfirst($this->verb()), $this->approved() ? SystemMail::SUCCESS : SystemMail::DANGER)
             ->greeting("Hi {$notifiable->name},")
-            ->line($this->summary());
-
-        if ($this->reason()) {
-            $mail->line("Reason: {$this->reason()}");
-        }
-
-        return $mail->action('View in Drive', $this->url());
+            ->line($this->summary())
+            ->details([
+                'Document' => $this->document->original_name,
+                'Code' => $this->document->code,
+                'Version' => $this->review->version_label ?? $this->document->version_label,
+                'Folder' => $this->document->folder?->name,
+                ucfirst($this->verb()).' by' => $this->reviewer()?->name,
+            ])
+            ->quote('Reason', $this->reason())
+            ->action('View in Drive', $this->url());
     }
 
     /**

@@ -3,7 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Document;
-use Illuminate\Notifications\Messages\MailMessage;
+use App\Notifications\Messages\SystemMail;
 use Illuminate\Notifications\Notification;
 use Illuminate\Support\Collection;
 
@@ -27,10 +27,11 @@ class ApprovalReminder extends Notification
         return $notifiable->notify_email_pending_approval ? ['database', 'mail'] : ['database'];
     }
 
-    public function toMail(object $notifiable): MailMessage
+    public function toMail(object $notifiable): SystemMail
     {
-        $mail = (new MailMessage)
-            ->subject($this->documents->count() === 1 ? 'A file is still waiting for your approval' : "{$this->documents->count()} files are still waiting for your approval")
+        $mail = (new SystemMail)
+            ->subject($this->documents->count() === 1 ? 'Reminder: a file is waiting for your approval' : "Reminder: {$this->documents->count()} files are waiting for your approval")
+            ->status('Pending approval', SystemMail::WARNING)
             ->greeting("Hi {$notifiable->name},")
             ->line($this->message());
 
@@ -44,7 +45,7 @@ class ApprovalReminder extends Notification
             }
         }
 
-        return $mail->action('Review now', route('drive.approvals'));
+        return $mail->action('Review documents', route('drive.approvals'));
     }
 
     /**

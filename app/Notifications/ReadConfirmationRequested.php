@@ -4,7 +4,7 @@ namespace App\Notifications;
 
 use App\Models\Document;
 use App\Models\User;
-use Illuminate\Notifications\Messages\MailMessage;
+use App\Notifications\Messages\SystemMail;
 use Illuminate\Notifications\Notification;
 
 class ReadConfirmationRequested extends Notification
@@ -25,14 +25,21 @@ class ReadConfirmationRequested extends Notification
         return $notifiable->notify_email_read_request ? ['database', 'mail'] : ['database'];
     }
 
-    public function toMail(object $notifiable): MailMessage
+    public function toMail(object $notifiable): SystemMail
     {
-        return (new MailMessage)
-            ->subject("Please read \"{$this->document->original_name}\"")
+        return (new SystemMail)
+            ->subject(($this->reason === self::REASON_REMINDER ? 'Reminder to read: ' : 'Please read: ').$this->document->original_name)
+            ->status('Reading required', SystemMail::WARNING)
             ->greeting("Hi {$notifiable->name},")
             ->line($this->message())
-            ->line('Open the file in Drive, read it, then choose "I have read this".')
-            ->action('Open Drive', $this->url());
+            ->details([
+                'Document' => $this->document->original_name,
+                'Code' => $this->document->code,
+                'Version' => $this->document->version_label,
+                'Folder' => $this->document->folder?->name,
+            ])
+            ->line('Open the file, read it, then choose "I have read this".')
+            ->action('Open document', $this->url());
     }
 
     /**

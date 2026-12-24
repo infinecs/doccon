@@ -3,7 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\DocumentComment;
-use Illuminate\Notifications\Messages\MailMessage;
+use App\Notifications\Messages\SystemMail;
 use Illuminate\Notifications\Notification;
 
 class DocumentCommented extends Notification
@@ -18,15 +18,21 @@ class DocumentCommented extends Notification
         return $notifiable->notify_email_document_commented ? ['database', 'mail'] : ['database'];
     }
 
-    public function toMail(object $notifiable): MailMessage
+    public function toMail(object $notifiable): SystemMail
     {
         $commenterName = $this->comment->user->name ?? 'Someone';
 
-        return (new MailMessage)
-            ->subject('New comment on "'.$this->comment->document->original_name.'"')
+        return (new SystemMail)
+            ->subject("New comment: {$this->comment->document->original_name}")
+            ->status('New comment')
             ->greeting("Hi {$notifiable->name},")
-            ->line("{$commenterName} commented on \"{$this->comment->document->original_name}\":")
-            ->line('"'.$this->comment->body.'"')
+            ->line("{$commenterName} commented on your document.")
+            ->details([
+                'Document' => $this->comment->document->original_name,
+                'Code' => $this->comment->document->code,
+                'Folder' => $this->comment->document->folder?->name,
+            ])
+            ->quote("{$commenterName} wrote", $this->comment->body)
             ->action('View document', route('drive.index', $this->comment->document->folder_id ? ['folder' => $this->comment->document->folder_id] : []));
     }
 
